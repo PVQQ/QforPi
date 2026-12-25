@@ -1071,6 +1071,56 @@ class Faults(unittest.TestCase):
         a.update(NET, set(), 245)
         self.assertEqual((sent, a.leaving), ([(TV, 0)], {}))
 
+    def test_the_address_of_the_pi_changes(self):
+        """Whatever gets lost, the old address for DNS is taken back again and again."""
+        sent, broken = [], set()
+
+        def send(data):
+            body, options, at = data[54:], {}, 16
+            while at < len(body):
+                kind, size = body[at], body[at + 1] * 8
+                if kind == 25:
+                    options[str(ipaddress.ip_address(body[at + 8:at + 24]))] = int.from_bytes(body[at + 4:at + 8], 'big')
+                at += size
+            self.assertEqual(ra.checksum(data[22:54] + struct.pack('!II', len(body), 58) + body), 0)
+            if data[:6].hex(':') in broken:
+                raise OSError(105, 'full')
+            sent.append((data[:6].hex(':'), int.from_bytes(body[6:8], 'big'), options))
+        sock = types.SimpleNamespace(__enter__=None, settimeout=lambda s: None, bind=lambda a: None, send=send)
+        self.addCleanup(setattr, ra, 'socket', ra.socket)
+        ra.socket = types.SimpleNamespace(socket=lambda *a: contextlib.nullcontext(sock), AF_PACKET=17, SOCK_RAW=3)
+        net = lambda dns, addr='192.168.1.5': system.Net('eth0', addr, 24, '192.168.1.1', 'dc:a6:32:11:22:33', 'fe80::1', [dns], True)
+        one, two, a = '2001:db8:1::5', '2001:db8:2::5', ra.Advertiser()
+        a.update(net(one), {PHONE, TV}, 1000)
+        self.assertEqual(sent[-1][1:], (900, {one: 900}))
+        # The very packet that brings the news does not arrive at one device, and another one leaves.
+        broken.update({PHONE, TV})
+        a.update(net(two), {PHONE, TV}, 1100)
+        a.update(net(two), {PHONE}, 1105)
+        broken.clear()
+        del sent[:]
+        a.update(net(two), {PHONE}, 1110)
+        self.assertEqual(sorted(sent), sorted([(TV, 0, {two: 0, one: 0}), (PHONE, 900, {two: 900, one: 0})]))
+        for now in range(1115, 2100, 5):
+            a.update(net(two), {PHONE}, now)
+        self.assertGreater(sum(one in options for _, _, options in sent), 10)
+        self.assertEqual(sent[-1], (PHONE, 900, {two: 900}))    # nobody can have it any more
+        # Back to the first one, and with another network at the same time
+        a.update(net(one, '192.168.1.6'), {PHONE}, 2100)
+        self.assertEqual(sent[-1], (PHONE, 900, {one: 900, two: 0}))
+        a.update(net(one, '192.168.1.6'), {PHONE}, 2200, ra.LONG)
+        self.assertEqual(sent[-1], (PHONE, 9000, {one: 9000, two: 0}))
+        # The user changes the choice. A device may still trust what it was told before.
+        a.update(net(one, '192.168.1.6'), {PHONE}, 2300)
+        a.update(net(two, '192.168.1.6'), {PHONE}, 2400)
+        self.assertEqual(a.old[one], 2200 + ra.LONG)
+        # IPv6 is gone for a moment, and with it the Pi. Then there is a new address.
+        del sent[:]
+        a.stop()
+        self.assertEqual((sent, a.net, a.told), ([(PHONE, 0, {two: 0, one: 0})] * 3, None, {}))
+        a.update(net('2001:db8:3::5', '192.168.1.6'), {PHONE}, 2410)
+        self.assertEqual(sent[-1], (PHONE, 900, {'2001:db8:3::5': 900, two: 0, one: 0}))
+
     def test_netlink(self):
         packed = struct.pack('=HH', 9, 1) + b'seen\0' + bytes(3) + struct.pack('=HH', 12, 0x8002) + bytes(range(8))
         self.assertEqual(list(netlink.attributes(packed)), [(1, b'seen\0'), (2, bytes(range(8)))])

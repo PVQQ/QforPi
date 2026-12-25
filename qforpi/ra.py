@@ -13,7 +13,9 @@ import time
 
 from . import config, system
 
-LIFETIME = 900
+# Seconds that a device believes an advertisement. The longer one is for those who never
+# want to go around the Pi, not even while QforPi is broken. More than that is not allowed.
+LIFETIME, LONG = 900, 9000
 
 
 def checksum(data):
@@ -25,15 +27,16 @@ def checksum(data):
     return ~total & 0xFFFF
 
 
-def packet(target, mac, link6, lifetime, dns=''):
-    """The Ethernet frame. A lifetime of 0 takes the advertisement back."""
+def packet(target, mac, link6, lifetime, dns='', old=()):
+    """The Ethernet frame. A lifetime of 0 takes the advertisement back. old has addresses
+    for DNS from before, which are taken back in any case."""
     source, group = ipaddress.IPv6Address(link6).packed, ipaddress.IPv6Address('ff02::1').packed
     hardware = bytes.fromhex(mac.replace(':', ''))
     # Hop limit unspecified, preference high (RFC 4191). No prefix, so that devices keep
     # the addresses that the main router gave them.
-    body = struct.pack('!BBHBBHII', 134, 0, 0, 0, 0x08, lifetime, 0, 0) + b'\x01\x01' + hardware
-    if dns:
-        body += struct.pack('!BBHI', 25, 3, 0, lifetime) + ipaddress.IPv6Address(dns).packed
+    body = struct.pack('!BBHBBHII', 134, 0, 0, 0, 0x08 if lifetime else 0, lifetime, 0, 0) + b'\x01\x01' + hardware
+    for address, seconds in [(dns, lifetime)] * bool(dns) + [(a, 0) for a in old]:
+        body += struct.pack('!BBHI', 25, 3, 0, seconds) + ipaddress.IPv6Address(address).packed
     pseudo = source + group + struct.pack('!II', len(body), 58)
     body = body[:2] + struct.pack('!H', checksum(pseudo + body)) + body[4:]
     header = struct.pack('!IHBB', 6 << 28, len(body), 58, 255) + source + group
@@ -48,6 +51,8 @@ class Advertiser:
         self.leaving = {}   # MAC: until when it may still take the Pi for its router
         self.net = None
         self.dns = ''
+        self.believed = 0   # until when some device may trust what it was told
+        self.old = {}       # address for DNS from before: the same for that one
 
     def send(self, targets, lifetime, dns=''):
         """Return the devices that the packet has left for. One that fails does not keep
@@ -61,7 +66,7 @@ class Advertiser:
                 s.bind((self.net.dev, 0x86DD))
                 for mac in targets:
                     try:
-                        s.send(packet(mac, self.net.mac, self.net.link6, lifetime, dns))
+                        s.send(packet(mac, self.net.mac, self.net.link6, lifetime, dns, self.old))
                         done.add(mac)
                     except (OSError, ValueError) as e:
                         self.report(e)
@@ -69,27 +74,32 @@ class Advertiser:
             self.report(e)
         return done
 
-    def update(self, net, macs, now):
+    def update(self, net, macs, now, lifetime=LIFETIME):
         """Tell new devices at once, a few times in a row like any router, and then every
         minute. Take it back from those that no longer use the Pi. What has failed is due
         again the next time."""
         if self.net and self.net.key() != net.key():
             self.stop()
         self.net = net
+        dns = net.global6[0] if net.global6 else ''
+        if dns != self.dns:
+            if self.dns:
+                # From now on, every advertisement also takes the old address back, until no
+                # device can have it any more. So one that gets lost does no harm.
+                self.old[self.dns] = self.believed
+            self.dns = dns
+            self.told = {m: (now - 60, 0) for m in self.told}
+        self.old = dict([(a, until) for a, until in self.old.items() if until > now and a != dns][-8:])
         for m in [m for m in self.told if m not in macs]:
             del self.told[m]
-            self.leaving[m] = now + LIFETIME
+            self.leaving[m] = self.believed
         for m in [m for m, until in self.leaving.items() if m in macs or until <= now]:
             del self.leaving[m]
         for m in self.send(list(self.leaving), 0, self.dns):
             del self.leaving[m]
-        dns = net.global6[0] if net.global6 else ''
-        if dns != self.dns:
-            # The address has changed, which is not worth keeping for those that know it.
-            self.send(list(self.told), 0, self.dns)
-            self.dns, self.told = dns, {}
         due = [m for m in macs if m not in self.told or now - self.told[m][0] >= (10 if self.told[m][1] < 3 else 60)]
-        done = self.send(due, LIFETIME, dns)
+        done = self.send(due, lifetime, dns)
+        self.believed = max(self.believed, now + lifetime if done else 0)
         for m in due:
             if m in done:
                 self.told[m] = now, self.told.get(m, (0, 0))[1] + 1
@@ -99,13 +109,14 @@ class Advertiser:
         self.failed = {m: n for m, n in self.failed.items() if m in macs}
 
     def stop(self):
+        """Take it back from all, a few times in a row. Should the Pi come back with another
+        address, the one for DNS is still worth taking back."""
         waiting = [*self.told, *self.leaving]
-        for _ in range(3):
-            done = self.send(waiting, 0, self.dns)
-            waiting = [m for m in waiting if m not in done]
-            if not waiting or not self.net:
-                break
+        for _ in range(3 if waiting else 0):
+            self.send(waiting, 0, self.dns)
             time.sleep(0.1)
+        if self.dns:
+            self.old[self.dns] = self.believed
         self.told, self.failed, self.leaving, self.net, self.dns = {}, {}, {}, None, ''
 
 
