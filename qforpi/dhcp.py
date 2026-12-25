@@ -161,7 +161,8 @@ def holders(net, wanted, wait=1.0):
 # ------------------------------------------------------------------- the server
 
 class Server:
-    def __init__(self):
+    def __init__(self, failed=lambda e: None):
+        self.failed = failed
         self.path = HOME + '/leases.json'
         self.lock = threading.Lock()
         self.net = self.range = self.socket = self.thread = None
@@ -220,17 +221,20 @@ class Server:
                 data = s.recv(2048)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as e:
                 if self.socket is s:
+                    self.failed(e)
                     time.sleep(1)
                     continue
                 return
-            with contextlib.suppress(OSError, ValueError, IndexError, Failure):
+            try:
                 m = parse(data)
                 if m and not m['reply'] and not m['relay']:
                     reply = self.answer(m)
                     if reply:
                         s.sendto(reply, (m['client'] if m['client'] and m['kind'] != DISCOVER and reply[242] != NAK else '255.255.255.255', 68))
+            except (OSError, ValueError, IndexError, Failure) as e:
+                self.failed(e)
 
     def answer(self, m):
         mac, kind, own = m['mac'], m['kind'], self.net.addr
@@ -316,8 +320,10 @@ class Server:
             self.save()
 
     def save(self):
-        with contextlib.suppress(Failure):
+        try:
             write_file(self.path, json.dumps(self.leases))
+        except Failure as e:
+            self.failed(e)
 
     def reply(self, kind, m, ip):
         packed = lambda a: ipaddress.IPv4Address(a).packed

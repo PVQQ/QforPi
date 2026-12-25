@@ -149,6 +149,7 @@ def automatic(svc):
                     svc.changed()
             except Failure as e:
                 svc.record('autoNodes', e)
+                svc.journal.error('update', e)
     if due(rules_info(state).get('updated', 0), s['geoEvery'], s['hour'], now) and ready('rules'):
         tried['rules'] = time.monotonic() + 3600
         try:
@@ -168,6 +169,7 @@ def automatic(svc):
                 svc.changed()
         except Failure as e:
             svc.record('autoGeo', e)
+            svc.journal.error('update', e)
 
 
 # Programs

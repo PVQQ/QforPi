@@ -81,7 +81,10 @@ def main():
         serve()
     elif command == 'cleanup':
         os.makedirs(RUN, exist_ok=True)
-        system.clean_up('--all' in args, leaving=True)
+        if '--all' in args:
+            system.clean_up(everything=True)
+        else:
+            system.after_service(os.environ.get('SERVICE_RESULT', ''))
     elif command == 'passwd':
         passwd(args)
     else:

@@ -32,6 +32,7 @@ DEFAULTS = {
     'keepDNS': False,       # leave queries to the Pi itself to Pi-hole and the like
     'resniff': False,       # connect to the name in the TLS hello, not to the address
     'failover': False,
+    'strict': False,        # let nothing out directly while the proxy cannot run
     'boot': True,
     'fetch': 'auto',        # how downloads leave the Pi: auto, proxy or direct
     'nodesEvery': 0,        # days between updates, 0 for never
@@ -41,7 +42,7 @@ DEFAULTS = {
     'geoipURL': '',
 }
 # What Xray and the rules do not depend on.
-PASSIVE = ('selected', 'failover', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL')
+PASSIVE = ('selected', 'failover', 'strict', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL')
 CHOICES = {'mode': ('split', 'global', 'custom'), 'fallback': ('proxy', 'direct'), 'ipv6': ('proxy', 'block', 'direct'),
            'fetch': ('auto', 'proxy', 'direct'), 'nodesEvery': (0, 1, 3, 7), 'geoEvery': (0, 1, 3, 7), 'hour': range(24)}
 CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.!-]*(@[a-z0-9_!-]+)?')

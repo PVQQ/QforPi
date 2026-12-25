@@ -87,7 +87,8 @@ trap 'exit 1' HUP INT TERM
 # 中途出错时，换回原来的程序和设置。
 restore() {
     if [ -n "$had" ]; then warn "正在换回原来的版本，请稍等"; fi
-    rm -f /run/qforpi/hold
+    # 平时先恢复直连。严格模式下继续等，直到原来的版本启动。
+    if [ -s /run/qforpi/strict ]; then touch /run/qforpi/hold; else rm -f /run/qforpi/hold; fi
     systemctl stop qforpi.service >/dev/null 2>&1
     # 这个密码还没有显示过。
     if [ -n "$fresh" ]; then rm -f "$CONF/auth.json"; fi

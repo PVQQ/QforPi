@@ -3,13 +3,15 @@ Description=QforPi gateway
 Documentation=https://github.com/PVQQ/QforPi
 Wants=network-online.target
 After=network-online.target nftables.service docker.service ufw.service
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/bin/python3 -B -m qforpi serve
 ExecStopPost=/usr/bin/python3 -B -m qforpi cleanup
 WorkingDirectory=/opt/qforpi
 Restart=always
-RestartSec=2
+# The pause between two starts is in "cleanup".
+RestartSec=100ms
 TimeoutStopSec=20
 # QforPi stops Xray by itself, after the rules.
 KillMode=mixed

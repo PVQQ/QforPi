@@ -17,7 +17,8 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, core, devices, dhcp, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
+from qforpi import (Failure, api, config, core, devices, dhcp, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system,    # noqa: E402
+                    updates, web)
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -845,6 +846,120 @@ class Lookups(unittest.TestCase):
         self.assertIn('nodes6 { 2606:4700::9 . 8443 }', text)
 
 
+class Page(unittest.TestCase):
+    """What the page is told."""
+
+    def setUp(self):
+        st = store.Store()
+        state = st.read()
+        state.manual = [nodes.parse(REALITY.replace('example.com', 'secret-host.net').replace('Tokyo', 'secret-name'))]
+        state.choose(state.manual[0])
+        state.devices = {PHONE: {'name': 'secret-phone', 'mode': ''}}
+        st.save(state)
+        self.svc = service.Service(st, 8866)
+        self.svc.net, self.svc.six = system.Net('enxb827eb123456', '192.168.1.5', 24, '192.168.1.1', 'b8:27:eb:12:34:56', 'fe80::1', ['2001:db8:1:2::5'], True), 'proxy'
+        self.svc.clients = [(PHONE, '192.168.1.20'), (TV, '192.168.1.21'), (ROUTER, '192.168.1.22')]
+        self.svc.advertiser.told = {PHONE: (0, 1), TV: (0, 1), ROUTER: (0, 1)}
+        self.api = api.Api(self.svc)
+
+    def replace(self, target, name, new):
+        self.addCleanup(setattr, target, name, getattr(target, name))
+        setattr(target, name, new)
+
+    def test_report_keeps_secrets(self):
+        self.replace(system, 'tables', lambda: (_ for _ in ()).throw(OSError(105, 'secret')))
+        self.replace(system, 'learned', lambda name: {})
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.svc.journal.error('update', Failure('fetch', 'https://secret/'))
+        text = self.api.call({'action': 'report'})['report']
+        for secret in ('secret', '192.168.', '2001:db8', 'b8:27', 'b827eb', UID, KEY, PHONE):
+            self.assertNotIn(secret, text)
+        for part in ('network=enx*', 'tables=ENOBUFS', 'update: fetch x1', 'protocol=none'):
+            self.assertIn(part, text)
+
+    def test_ipv6_check(self):
+        self.replace(ra, 'check', lambda net, macs: {PHONE: False, TV: False, ROUTER: None})
+        self.replace(system, 'learned', lambda name: {TV: 0})
+        self.replace(system, 'eager_router', lambda net: True)
+        self.assertEqual(self.api.call({'action': 'ipv6Check'}), {'devices': {PHONE: 'around', TV: 'taken', ROUTER: 'unknown'}, 'rival': True})
+        rows = {d['mac']: d['ipv6'] for d in self.api.call({'action': 'state'})['devices']}
+        self.assertEqual(rows, {PHONE: 'told', TV: 'taken', ROUTER: 'told'})
+        self.svc.six = ''
+        with self.assertRaises(Failure):
+            self.api.call({'action': 'ipv6Check'})
+
+    def test_errors_can_be_cleared(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.svc.journal.error('update', Failure('fetch'))
+        self.assertEqual([e['what'] for e in self.api.call({'action': 'health'})['errors']], ['fetch'])
+        self.assertEqual(self.api.call({'action': 'clearErrors'})['errors'], [])
+
+    def test_blocked(self):
+        self.assertFalse(self.svc.blocked)
+        self.svc.failed = True
+        self.assertFalse(self.svc.blocked)
+        self.svc.shut = True
+        self.assertTrue(self.svc.blocked)
+
+
+class Restarts(unittest.TestCase):
+    """What cuts connections, and what does not"""
+
+    def test_reasons(self):
+        svc = service.Service(store.Store(), 8866)
+        state = store.State()
+        state.node = nodes.parse(REALITY)
+        net = lambda **k: system.Net(**{**dict(dev='eth0', addr='192.168.1.5', prefix=24, router='192.168.1.1', mac='x', link6='fe80::1', global6=['2001:db8::5'], routed6=True), **k})
+        want = lambda n, s=state: svc.fingerprint(s, s.node, n)
+        svc.have = want(net())
+        same = lambda **k: want(net(**k)) == svc.have
+        self.assertEqual((same(), same(prefix=25), same(dev='wlan0'), same(global6=['2001:db8::6'])), (True,) * 4)
+        # IPv6 that comes later needs a start, but not if it goes away for a while.
+        self.assertFalse(same(routed6=False))
+        svc.core, svc.mode6 = True, 'proxy'
+        self.assertEqual((same(routed6=False), same(global6=[])), (True, True))
+        self.assertEqual(svc.reason(want(net(addr='192.168.1.6'))), 'network:addr')
+        state.settings['ipv6'] = 'direct'
+        self.assertEqual(svc.reason(want(net())), 'settings+ipv6')
+        svc.have = want(net())
+        self.assertEqual((same(routed6=False), same(global6=[])), (True, True))
+        state.settings['strict'] = state.settings['failover'] = True
+        self.assertTrue(same())
+
+
+class AfterTheService(unittest.TestCase):
+    """What systemd calls once the service has ended"""
+
+    def after(self, result, job='', strict=True, down=False, hold=False, later='', broken=False):
+        done, jobs = [], [job, job] + [later] * 20
+        for name, new in {'read': lambda path: 'table' if strict else '', 'planned': lambda: jobs.pop(0), 'shutting_down': lambda: down,
+                          'restarting': lambda: hold, 'nft': lambda text: done.append('hold') or ('error' if broken else ''),
+                          'stop_forwarding': lambda: done.append('shut'), 'clean_up': lambda keep=False: done.append('keep' if keep else 'free')}.items():
+            self.addCleanup(setattr, system, name, getattr(system, name))
+            setattr(system, name, new)
+        self.addCleanup(setattr, system, 'time', system.time)
+        system.time = types.SimpleNamespace(sleep=lambda seconds: None, time=time.time)
+        system.after_service(result)
+        return done
+
+    def test_strict(self):
+        self.assertEqual(self.after('signal'), ['hold', 'keep'])
+        self.assertEqual(self.after('success', 'restart'), ['hold', 'keep'])
+        self.assertEqual(self.after('success'), ['hold', 'keep'])                       # somebody has ended the process
+        self.assertEqual(self.after('success', 'stop'), ['free'])
+        self.assertEqual(self.after('timeout', 'stop'), ['free'])
+        self.assertEqual(self.after('signal', later='stop'), ['hold', 'keep', 'free'])  # stopped a moment after a crash
+        self.assertEqual(self.after('success', 'stop', down=True), ['hold', 'shut', 'keep'])
+        self.assertEqual(self.after('signal', broken=True), ['hold', 'shut', 'keep'])
+        self.assertEqual(self.after('success', 'stop', hold=True), ['hold', 'keep'])    # an upgrade
+        self.assertEqual(self.after(''), ['free'])                                      # by hand
+
+    def test_not_strict(self):
+        self.assertEqual(self.after('signal', strict=False), ['free'])
+        self.assertEqual(self.after('success', 'restart', strict=False), ['free'])
+        self.assertEqual(self.after('success', 'stop', strict=False, hold=True), ['keep'])
+
+
 class Faults(unittest.TestCase):
     def test_journal(self):
         j, out, clock = journal.Journal(), io.StringIO(), [0.0]
@@ -973,6 +1088,31 @@ class Faults(unittest.TestCase):
         self.assertEqual(core.thrift(), {'GOMEMLIMIT': '142MiB'})
         system.read = lambda path: 'MemTotal:        3884000 kB'
         self.assertEqual(core.thrift(), {})
+
+    def test_strict_rules(self):
+        cn = [(1 << 24, (1 << 24) + 255)], []
+        start, longer = rules.hold(NET, {TV}), rules.hold(NET, {TV}, {PHONE}, cn)
+        self.assertNotIn('cn4', start)
+        self.assertIn('ether saddr != { %s } ip daddr @cn4 return' % PHONE, longer)
+        for text in (start, longer):
+            self.assertLess(text.index('ether saddr { %s } return' % TV), text.index('th dport 53 drop'))
+            self.assertTrue(text.rstrip().endswith('meta l4proto { tcp, udp } drop\n }'))
+            self.assertNotIn('holding', text)
+        ends = rules.hold(NET, {TV}, limit=300)
+        self.assertIn('elements = { tcp timeout 300s, udp timeout 300s }', ends)
+        self.assertLess(ends.index('meta l4proto != @holding return'), ends.index('ether saddr'))
+
+    def test_state_for_looking(self):
+        st = store.Store()
+        state = st.read()
+        state.manual = [nodes.parse(REALITY)]
+        st.save(state)
+        one = st.look()
+        self.assertIs(one, st.look())
+        self.assertEqual(one.manual, state.manual)
+        state.manual = []
+        st.save(state)
+        self.assertEqual(st.look().manual, [])
 
 
 if __name__ == '__main__':

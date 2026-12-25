@@ -33,10 +33,8 @@ class Failover:
             if state.settings['failover'] and self.svc.status == 'running':
                 try:
                     self.look_after(state, self.svc.have)
-                except Failure:
-                    continue
-                except Exception:       # try again next time
-                    continue
+                except Exception as e:      # try again next time
+                    self.svc.journal.error('failover', e)
 
     def reachable(self):
         for i in range(TRIES):

@@ -190,6 +190,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         except Exception as e:      # a mistake must not leave the page without an answer
+            self.server.api.svc.journal.error('page', e)
             self.reply(200, {'error': 'service', 'value': type(e).__name__})
             if os.environ.get('QFORPI_DEBUG'):
                 raise
@@ -202,6 +203,13 @@ class Server(http.server.ThreadingHTTPServer):
     def __init__(self, port, api, auth):
         self.api, self.auth, self.pages = api, auth, make_pages()
         super().__init__(('0.0.0.0', port), Handler)
+
+    def process_request(self, request, client_address):
+        # Each connection takes a thread. A few open pages need a dozen.
+        if threading.active_count() > 80:
+            self.shutdown_request(request)
+        else:
+            super().process_request(request, client_address)
 
     def handle_error(self, request, client_address):
         if os.environ.get('QFORPI_DEBUG'):

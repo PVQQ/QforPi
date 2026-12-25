@@ -1,20 +1,23 @@
 """What the page can ask for. Every action takes and returns plain JSON."""
 import os
+import re
+import threading
 import time
 
-from . import VERSION, Failure, config, core, devices, dhcp, fetch, nodes, service, store, system, updates
+from . import VERSION, Failure, config, core, devices, dhcp, fetch, health, journal, nodes, ra, service, store, system, updates
 
 
 class Api:
     def __init__(self, svc):
         self.svc, self.store = svc, svc.store
+        self.checking = threading.Lock()
 
     def call(self, request):
         action = request.get('action')
-        method = getattr(self, 'do_' + action, None) if isinstance(action, str) and action.isalpha() else None
+        method = getattr(self, 'do_' + action, None) if isinstance(action, str) and action.isalnum() else None
         if not method:
             raise Failure('settings')
-        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade', 'backup')
+        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade', 'backup', 'health', 'ipv6Check', 'clearErrors')
         try:
             reply = method(request)
         except Failure as e:
@@ -28,7 +31,7 @@ class Api:
     # The whole picture
 
     def summary(self, state=None, **more):
-        svc, state = self.svc, state or self.store.read()
+        svc, state = self.svc, state or self.store.look()
         rows, groups, known = [], [], set()
         row = lambda n, group, **k: {'id': n['id'], 'name': n['name'], 'type': nodes.NAMES[n['type']], 'group': group, **k}
         for g in state.groups:
@@ -46,7 +49,7 @@ class Api:
         net = svc.net
         return {
             'version': VERSION, 'core': core.version(), 'status': svc.status, 'detail': svc.detail,
-            'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
+            'blocked': svc.blocked, 'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
             'active': state.node.get('name', ''), 'standby': standby, 'groups': groups, 'nodes': rows,
             'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
             'dns': svc.dns, 'ipv6': svc.six if svc.status == 'running' else '', 'ownDNS': svc.own_dns,
@@ -62,12 +65,14 @@ class Api:
         for mac, ip in svc.clients:
             online.setdefault(mac, ip)
         usage, leases = svc.traffic.usage(), svc.dhcp.leases
+        here = svc.sends_ipv6() if svc.six or svc.blocked else set()
         rest = {mac for mac, u in usage.items() if any(u['today'])} | set(state.devices)
         rows = []
         for mac in [*online, *sorted(rest - set(online))]:
             d, u = state.devices.get(mac, {}), usage.get(mac, {})
             rows.append({'mac': mac, 'ip': online.get(mac) or leases.get(mac, {}).get('ip', ''), 'online': mac in online,
                          'name': d.get('name', ''), 'host': leases.get(mac, {}).get('host', ''), 'mode': d.get('mode', ''),
+                         'ipv6': svc.ipv6_state(mac, here) if mac in online else '',
                          **{k: u.get(k, [0, 0]) for k in ('rate', 'today', 'days')}})
         return rows
 
@@ -78,8 +83,7 @@ class Api:
             return []
 
     def do_state(self, request):
-        # Until its rules are new, a service that has just started would count twice.
-        if request.get('watch') is True and self.svc.base:
+        if request.get('watch') is True:
             self.svc.traffic.sample(self.svc.net, self.svc.clients, service.clock_ready())
         return self.summary()
 
@@ -383,11 +387,37 @@ class Api:
             raise Failure('dnsFail')
         return {'ms': int((time.monotonic() - start) * 1000), 'address': found[0], 'count': len(found)}
 
+    def do_ipv6Check(self, request):
+        """Ask the devices themselves which way their IPv6 goes."""
+        svc = self.svc
+        if not svc.six or not svc.net:
+            raise Failure('ipv6Off')
+        with self.checking:
+            macs = svc.advertiser.told
+            found = ra.check(svc.net, [mac for mac, _ in svc.clients if mac in macs])
+        here = svc.sends_ipv6()
+        # What a device has sent in the last minutes counts as well.
+        # Windows only answers those on the same network, which looks as if it went around.
+        result = {mac: 'taken' if way or mac in here else 'unknown' if way is None else 'around' for mac, way in found.items()}
+        return {'devices': result, 'rival': system.eager_router(svc.net)}
+
+    def do_health(self, request):
+        c = self.svc.core
+        return {**health.look(self.svc.load, c.process.pid if c and c.process else None), 'errors': self.svc.journal.list()}
+
+    def do_clearErrors(self, request):
+        self.svc.journal.clear()
+        return self.do_health(request)
+
     def do_report(self, request):
         """For bug reports, so without addresses, names or keys."""
-        svc, state = self.svc, self.store.read()
+        svc, state = self.svc, self.store.look()
         s, net = state.settings, svc.net
         o = os.uname()
+        try:
+            tables = ','.join(sorted(system.tables()))
+        except OSError as e:
+            tables = journal.describe(e)
         system_name = dict(line.split('=', 1) for line in system.read('/etc/os-release').splitlines() if '=' in line)
         lines = ['QforPi %s / Xray-core %s' % (VERSION, core.version()), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                  'model=%s' % (system.read('/proc/device-tree/model').strip('\0') or 'unknown'),
@@ -396,18 +426,25 @@ class Api:
                  'protocol=%s transport=%s security=%s' % ((svc.live or {}).get('type', 'none'), (svc.live or {}).get('net', '-'), (svc.live or {}).get('security', '-')),
                  'proxy_dns=%s own_dns=%s resniff=%s' % (svc.dns or 'none', svc.own_dns, s['resniff']),
                  'ipv6=%s ipv6_rules=%s' % (s['ipv6'], svc.six or 'none'),
-                 'network=%s ipv6_router=%s ipv6_global=%s' % (net.dev if net else 'none', bool(net and net.routed6), bool(net and net.global6)),
-                 'devices=%d ipv6_told=%d' % (len(svc.clients), len(svc.advertiser.told)),
+                 # The name of an adapter can hold its address.
+                 'network=%s ipv6_router=%s ipv6_global=%s' % (re.sub('[0-9a-f]{12}', '*', net.dev) if net else 'none', bool(net and net.routed6), bool(net and net.global6)),
+                 'devices=%d ipv6_told=%d ipv6_here=%d ipv6_failed=%d' % (len(svc.clients), len(svc.advertiser.told), len(svc.sends_ipv6()), len(svc.advertiser.failed)),
+                 'strict=%s blocked=%s node_names=%d looked_up=%d' % (s['strict'], svc.blocked, len(svc.names.due), len(svc.names.known)),
                  'device_rules=%d dhcp=%s leases=%d other_dhcp=%s' % (len(state.devices), svc.dhcp.running, len(svc.dhcp.leases), bool(svc.dhcp.other)),
-                 'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % ','.join(sorted(system.tables())),
+                 'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % tables,
                  'failover=%s standby_in_use=%s failures=%d' % (s['failover'], bool(svc.failover.standby), svc.failover.failures),
                  'fetch=%s nodes_every=%d geo_every=%d hour=%d' % (s['fetch'], s['nodesEvery'], s['geoEvery'], s['hour'])]
-        lines += [line for line in system.read('/proc/meminfo').splitlines() if line.startswith(('MemTotal', 'MemAvailable'))]
-        ok, out = system.run('vcgencmd', 'get_throttled')
-        lines += [out.strip()] if ok else []
+        h, flags = self.do_health(request), health.throttled()
+        lines.append('cpu=%s temperature=%s throttled=%s uptime=%d threads=%d programs=%d' % (
+            h['cpu'], h['temperature'], 'unknown' if flags is None else hex(flags), h['uptime'], threading.active_count(), system.started))
+        lines.append('memory_free=%dM of %dM xray=%dM qforpi=%dM disk_free=%dM' % tuple(
+            (n or 0) >> 20 for n in (h['memory'][1] - h['memory'][0], h['memory'][1], h['xray'], h['self'], h['disk'])))
         lines.append('udp_drops=%s' % ','.join('%s:%s' % (port, drops) for port, drops in udp_drops()))
         lines.append('Recent events (UTC)')
-        lines += [' '.join(e) for e in list(svc.events)]
+        lines += [' '.join(e) for e in list(svc.journal.events)]
+        lines.append('Errors')
+        stamp = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
+        lines += ['%s %s: %s x%d since %s' % (stamp(e['last']), e['where'], e['what'], e['count'], stamp(e['first'])) for e in h['errors']] or ['none']
         return {'report': '\n'.join(lines) + '\n'}
 
     # Updates

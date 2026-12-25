@@ -15,10 +15,19 @@ TABLE = 19534
 PREF = 109
 # The installer makes this file when a stop will be followed by a start.
 HOLD = RUN + '/hold'
+# In strict mode the service keeps the rules here that apply while the proxy cannot run.
+STRICT = RUN + '/strict'
+# Strict mode has turned off forwarding.
+SHUT = RUN + '/shut'
+
+
+started = 0     # programs so far, which tells whether the service is as idle as it should be
 
 
 def run(*args, stdin=None, timeout=20):
     """Run a command. Return whether it worked and what it printed."""
+    global started
+    started += 1
     try:
         p = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
         return p.returncode == 0, p.stdout if p.returncode == 0 else p.stderr
@@ -61,7 +70,7 @@ class Net:
         return sorted({str(ipaddress.ip_interface(a + '/64').network) for a in self.global6} | {'fe80::/64', config.OWN6 + '/128'})
 
     def key(self):
-        """What the rules and the listeners depend on."""
+        """What the rules depend on."""
         return self.dev, self.addr, self.prefix, self.router, bool(self.global6), bool(self.routed6 and self.link6)
 
 
@@ -96,6 +105,12 @@ def find_net(wanted=''):
         routed6 = False
     return Net(route['dev'], own[0]['local'], own[0]['prefixlen'], route['gateway'], link.get('address', ''),
                link6, global6, routed6), ''
+
+
+def eager_router(net):
+    """Whether the main router, too, claims a high preference for its IPv6. Devices then may
+    choose either."""
+    return any(r.get('pref') == 'high' for r in query('ip', '-j', '-6', 'route', 'show', 'default', 'dev', net.dev))
 
 
 def borrowed(net):
@@ -154,21 +169,37 @@ def restore(names=None):
 
 
 def be_router(net):
-    """Forward packets, and never tell clients about the shorter way to the router."""
-    sysctl('net/ipv4/ip_forward', '1')
-    for dev in ('all', net.dev):
+    """Forward packets, and never tell clients about the shorter way to the router. They
+    would remember it for minutes, so this includes devices that may be used later."""
+    others = [d for d in os.listdir('/sys/class/net') if d != 'lo' and not d.startswith(('veth', 'docker', 'br-'))]
+    for dev in {'all', 'default', net.dev, *others}:
         sysctl('net/ipv4/conf/%s/send_redirects' % dev, '0')
+    sysctl('net/ipv4/ip_forward', '1')
     # With a cable and Wi-Fi in the same network, Linux answers for the address of one on
     # the other as well, and clients would end up where no rule applies.
     sysctl('net/ipv4/conf/all/arp_ignore', '1')
     sysctl('net/ipv4/conf/all/arp_announce', '2')
+    forward_ipv6()
+    with contextlib.suppress(OSError):
+        os.unlink(SHUT)
+
+
+def forward_ipv6():
     if read('/proc/sys/net/ipv6/conf/all/forwarding') == '0':
         # A router stops listening to other routers unless told otherwise. Set this
         # first, or the kernel drops the routes that it has learned.
-        for dev in {net.dev, 'default', *os.listdir('/sys/class/net')}:
+        for dev in {'default', *os.listdir('/sys/class/net')}:
             if read('/proc/sys/net/ipv6/conf/%s/accept_ra' % dev) == '1':
                 sysctl('net/ipv6/conf/%s/accept_ra' % dev, '2')
         sysctl('net/ipv6/conf/all/forwarding', '1')
+
+
+def stop_forwarding():
+    """The last resort of strict mode, when there are no rules that hold traffic."""
+    with contextlib.suppress(OSError), open(SHUT, 'w', encoding='ascii'):
+        pass
+    sysctl('net/ipv4/ip_forward', '0')
+    sysctl('net/ipv6/conf/all/forwarding', '0')
 
 
 WINDOW = 16 << 20
@@ -191,6 +222,10 @@ def widen(on):
 
 # -------------------------------------------------------------------- tables
 
+def whole(name, body):
+    return 'table inet %s {}\ndelete table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body)
+
+
 def nft(text):
     ok, out = run('nft', '-f', '-', stdin=text)
     return '' if ok else out or 'nft'
@@ -198,7 +233,7 @@ def nft(text):
 
 def replace(name, body):
     """Put a whole table in place of the old one in a single transaction."""
-    return nft('table inet %s {}\ndelete table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body))
+    return nft(whole(name, body))
 
 
 # What the sets of the base table hold, in the letters of netlink.read_key.
@@ -230,7 +265,7 @@ def renew(body):
         with contextlib.suppress(OSError):
             found = learned(name)
             keep += 'add element inet qforpi_base %s { %s }\n' % (name, ', '.join(' . '.join(map(str, e)) for e in found)) if found else ''
-    return nft('table inet qforpi_base {}\ndelete table inet qforpi_base\ntable inet qforpi_base {\n%s\n}\n%s' % (body, keep)) and replace('qforpi_base', body)
+    return nft(whole('qforpi_base', body) + keep) and replace('qforpi_base', body)
 
 
 def drop_table(name):
@@ -242,6 +277,44 @@ def restarting():
         return time.time() - os.stat(HOLD).st_mtime < 300
     except OSError:
         return False
+
+
+def shutting_down():
+    return run('systemctl', 'show', '--property=SystemState', '--value')[1].strip() == 'stopping'
+
+
+def planned():
+    """What systemd is about to do with the service: stop, restart, start, or nothing that
+    somebody has asked for."""
+    lines = run('systemctl', 'list-jobs', '--no-legend', '--no-pager', '--plain')[1].splitlines()
+    return next((f[2] for f in map(str.split, lines) if len(f) > 2 and f[1] == 'qforpi.service'), '')
+
+
+def staying(strict):
+    """Whether the rules that hold traffic have to outlast a service that ends. In strict
+    mode they do in all cases but one: somebody has stopped it on purpose."""
+    return restarting() or strict and (planned() != 'stop' or shutting_down())
+
+
+def after_service(result):
+    """Clean up after a service that has ended. systemd gives a result. Without one, somebody
+    has called this by hand."""
+    held = read(STRICT) if result else ''
+    keep = staying(bool(held))
+    if held and keep and (nft(held) or shutting_down()):
+        # Other services may clear the firewall while the Pi shuts down.
+        stop_forwarding()
+    clean_up(keep=keep)
+    if not result:
+        return
+    # systemd starts the service again at once. The pause before that is here, because for a
+    # stop during its own pause it would not call this any more.
+    for _ in range(8):
+        if planned():
+            break
+        time.sleep(0.25)
+    if keep and not staying(bool(held)):
+        clean_up()
 
 
 def policy_routes(on):
@@ -334,11 +407,15 @@ def remember(pairs):
         nft('add element inet qforpi_base seen { %s }' % ', '.join('%s . %s' % pair for pair in pairs))
 
 
-def clean_up(everything=False, leaving=False):
+def clean_up(everything=False, keep=False):
     """Leave nothing of the proxy behind. A plain gateway remains unless told otherwise.
-    A service that makes room for its next version leaves the rules that hold traffic."""
-    if everything or not leaving or not restarting():
+    keep leaves the rules that hold traffic where they are."""
+    if everything or not keep:
         drop_table('qforpi')
+        if os.path.exists(SHUT):
+            sysctl('net/ipv4/ip_forward', '1')
+            forward_ipv6()
+            os.unlink(SHUT)
     policy_routes(False)
     own_address(False)
     widen(False)

@@ -222,6 +222,7 @@ class Store:
         self.lock = threading.RLock()
         self.broken = False
         self.data = '{}'
+        self.shared = ('', None)
         try:
             with open(self.path, encoding='utf8') as f:
                 self.data = f.read()
@@ -233,6 +234,16 @@ class Store:
 
     def read(self):
         return State(json.loads(self.data))
+
+    def look(self):
+        """The same state for all who only look at it. The loop does so every few seconds,
+        and hundreds of nodes take a small Pi a while to read."""
+        data, state = self.shared
+        if data is not self.data:
+            data = self.data
+            state = State(json.loads(data))
+            self.shared = data, state
+        return state
 
     def save(self, state):
         if self.broken:
