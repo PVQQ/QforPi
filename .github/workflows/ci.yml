@@ -67,8 +67,10 @@ jobs:
           SYSTEM: ${{ matrix.system }}
           TESTS: ${{ matrix.tests }}
         run: |
-          docker run --rm --privileged -e TESTS -v "$GITHUB_WORKSPACE:/src:ro" -v /tmp/t:/t:ro -w /src "$SYSTEM" bash -ec '
+          docker run --rm --privileged -e SYSTEM -e TESTS -v "$GITHUB_WORKSPACE:/src:ro" -v /tmp/t:/t:ro -w /src "$SYSTEM" bash -ec '
             export DEBIAN_FRONTEND=noninteractive
+            # The security archive of Debian 11 is being taken down.
+            if [ "$SYSTEM" = debian:11 ]; then sed -i /security/d /etc/apt/sources.list; fi
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends python3 nftables iproute2 iptables radvd openssl procps ca-certificates util-linux >/dev/null
             useradd --system qpi
