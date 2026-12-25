@@ -15,8 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        python: ['3.9', '3.11', '3.13']
+        python: ['3.11', '3.13']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,20 +30,29 @@ jobs:
       - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh
 
   network:
-    name: Network tests
+    name: Network tests (${{ matrix.system }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: debian:13
+            tests: ''
+          # The nftables, iproute2 and Python of the oldest systems
+          - system: debian:12
+            tests: split robust surroundings panel ipv6
+          - system: debian:11
+            tests: split robust surroundings panel ipv6
+          - system: ubuntu:22.04
+            tests: split robust surroundings panel ipv6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install what the tests need
+      - name: Download Xray and the rules
         run: |
-          sudo apt-get update
-          sudo apt-get install -y nftables radvd openssl iptables
-          sudo systemctl disable --now radvd || true
-          sudo modprobe -a nft_tproxy br_netfilter || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
-          sudo useradd --system qpi
+          sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
           mkdir -p /tmp/t/rules && cd /tmp/t
           tag=$(sed -n 's/^XRAY_TESTED=//p' "$GITHUB_WORKSPACE/install.sh")
           curl -fsSL -O "https://github.com/XTLS/Xray-core/releases/download/v$tag/Xray-linux-64.zip"
@@ -51,5 +61,17 @@ jobs:
           rules=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
           curl -fsSL -o rules/geoip.dat $rules/geoip-lite.dat
           curl -fsSL -o rules/geosite.dat $rules/geosite.dat
+          chmod -R a+rX /tmp/t
       - name: Run the gateway between clients, a router, a node and a small internet
-        run: sudo python3 -B tests/network.py /tmp/t/xray /tmp/t/rules
+        env:
+          SYSTEM: ${{ matrix.system }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          docker run --rm --privileged -e TESTS -v "$GITHUB_WORKSPACE:/src:ro" -v /tmp/t:/t:ro -w /src "$SYSTEM" bash -ec '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends python3 nftables iproute2 iptables radvd openssl procps ca-certificates util-linux >/dev/null
+            useradd --system qpi
+            python3 --version; nft --version; ip -V
+            python3 -B -m unittest discover -s tests
+            python3 -B tests/network.py /t/xray /t/rules $TESTS'
