@@ -5,9 +5,11 @@ import io
 import ipaddress
 import json
 import os
+import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -15,7 +17,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, core, devices, dhcp, geo, health, journal, netlink, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, core, devices, dhcp, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -663,6 +665,184 @@ class Backup(unittest.TestCase):
         for junk in (None, [], 'x', 3):
             with self.assertRaises(Failure):
                 store.from_backup(junk)
+
+
+class Lookups(unittest.TestCase):
+    def server(self, answer):
+        """A DNS server on this machine. answer gets the name and the type, and returns
+        addresses, or nothing to stay silent."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(('127.0.0.1', 0))
+        self.addCleanup(s.close)
+        box = types.SimpleNamespace(port=s.getsockname()[1], asked=[], open=0, most=0)
+        lock = threading.Lock()
+
+        def reply(data, peer):
+            at, parts = 12, []
+            while data[at]:
+                parts.append(data[at + 1:at + 1 + data[at]].decode())
+                at += data[at] + 1
+            name, kind = '.'.join(parts), data[at + 2]
+            with lock:
+                box.asked.append((name, kind))
+                box.open += 1
+                box.most = max(box.most, box.open)
+            found = answer(name, kind)
+            with lock:
+                box.open -= 1
+            if found is None:
+                return
+            out = b''.join(b'\xc0\x0c' + struct.pack('!HHIH', kind, 1, 777, len(a)) + a for a in (ipaddress.ip_address(x).packed for x in found))
+            s.sendto(data[:2] + b'\x81\x80\0\1' + struct.pack('!H', len(found)) + bytes(4) + data[12:at + 5] + out, peer)
+
+        def run():
+            with contextlib.suppress(OSError):
+                while True:
+                    threading.Thread(target=reply, args=s.recvfrom(2048), daemon=True).start()
+        threading.Thread(target=run, daemon=True).start()
+        return box
+
+    def test_few_at_a_time(self):
+        def slow(name, kind):
+            time.sleep(0.01)
+            return ['45.0.0.%d' % int(name[1:].split('.')[0])] if kind == 1 else []
+        box, before = self.server(slow), threading.active_count()
+        got = {n: (a, s) for n, a, s in fetch.lookups(['n%d.example.net' % i for i in range(200)], '127.0.0.1', port=box.port)}
+        self.assertEqual(len(got), 200)
+        self.assertEqual(got['n7.example.net'], (['45.0.0.7'], 777))
+        self.assertLessEqual(box.most, 32)
+        self.assertLessEqual(threading.active_count(), before + 33)
+
+    def test_answers_get_lost(self):
+        first = set()
+
+        def lossy(name, kind):
+            if name == 'gone.example.net' or (name, kind) not in first and not first.add((name, kind)) and name[1] in '13579':
+                return None
+            return ['45.0.0.1'] if kind == 1 else ['2001:db8::1']
+        box = self.server(lossy)
+        got = {n: a for n, a, _ in fetch.lookups(['n1.x', 'n2.x', 'n3.x', 'gone.example.net'], '127.0.0.1', wait=1.0, port=box.port)}
+        self.assertEqual(got, {'n1.x': ['45.0.0.1', '2001:db8::1'], 'n2.x': ['45.0.0.1', '2001:db8::1'], 'n3.x': ['45.0.0.1', '2001:db8::1'], 'gone.example.net': None})
+
+    def test_silent_server(self):
+        box, start = self.server(lambda name, kind: None), time.monotonic()
+        got = list(fetch.lookups(['n%d.x' % i for i in range(500)], '127.0.0.1', wait=0.2, port=box.port))
+        # Only those that had their turn
+        self.assertLessEqual(len(got), 40)
+        self.assertEqual({a for _, a, _ in got}, {None})
+        self.assertLess(time.monotonic() - start, 1.5)
+        self.assertLessEqual(len(box.asked), 80)
+
+    def names(self, answers):
+        """A Names whose server gives these answers, and the names that it was asked for."""
+        asked, news, clock = [], [], [1000.0]
+
+        def lookups(wanted, server):
+            asked.append(list(wanted))
+            for n in wanted:
+                yield (n, *answers.get(n, (None, 0)))
+        for target, name, new in ((names.fetch, 'lookups', lookups), (names.fetch, 'udp_dns', lambda address: bool(answers)), (names.time, 'monotonic', lambda: clock[0])):
+            self.addCleanup(setattr, target, name, getattr(target, name))
+            setattr(target, name, new)
+        return names.Names(lambda: news.append(1), news.append), asked, news, clock
+
+    def test_names(self):
+        answers = {'a.net': (['45.0.0.1'], 60), 'b.net': (['45.0.0.2'], 9999), 'c.net': ([], 0)}
+        n, asked, news, clock = self.names(answers)
+        n.want(['a.net', 'b.net', 'c.net', 'd.net'], '223.5.5.5', 'b.net')
+        n.refresh(list(n.due))
+        self.assertEqual({k: v - 1000 for k, v in n.due.items()}, {'a.net': 300, 'b.net': 3600, 'c.net': 600, 'd.net': 120})
+        self.assertEqual((n.version, news), (2, [1]))
+        n.wait('d.net', 0)
+        # The address changes. The old one stays for an hour.
+        answers['a.net'] = ['45.0.0.9'], 60
+        clock[0] += 300
+        n.refresh(['a.net'])
+        self.assertEqual(list(n.known['a.net']), ['45.0.0.9', '45.0.0.1'])
+        clock[0] += 3500
+        n.refresh(['a.net'])
+        self.assertEqual(list(n.known['a.net']), ['45.0.0.9'])
+        # No answer takes nothing away. The next try takes longer each time.
+        del answers['a.net']
+        for seconds in (120, 240, 480, 960, 1920, 3600, 3600):
+            n.refresh(['a.net'])
+            self.assertEqual((list(n.known['a.net']), n.due['a.net'] - clock[0]), (['45.0.0.9'], seconds))
+        # Names that nobody needs are forgotten.
+        n.want(['c.net'], '223.5.5.5')
+        self.assertEqual((n.known, list(n.due)), ({}, ['c.net']))
+
+    def test_dead_names_do_not_hide_others(self):
+        """With a server that answers, but not for the names that come first"""
+        box = self.server(lambda name, kind: None if name[0] == 'a' else ['45.0.0.1'])
+        lookups, dns = fetch.lookups, fetch.udp_dns
+        self.addCleanup(setattr, fetch, 'lookups', lookups)
+        self.addCleanup(setattr, fetch, 'udp_dns', dns)
+        fetch.lookups = lambda names, server: lookups(names, server, wait=1.0, port=box.port)
+        fetch.udp_dns = lambda address: b'x'
+        n, closing = names.Names(), threading.Event()
+        n.want(['a%d.x' % i for i in range(20)] + ['b%d.x' % i for i in range(40)], '127.0.0.1')
+        threading.Thread(target=n.watch, args=(closing,), daemon=True).start()
+        end = time.monotonic() + 40
+        while len(n.known) < 40 and time.monotonic() < end:
+            time.sleep(0.05)
+        closing.set()
+        n.wake.set()
+        self.assertEqual(len(n.known), 40)
+
+    def test_names_after_a_change(self):
+        n, asked, news, clock = self.names({})
+        n.want(['a.net', 'b.net'], '1.0.0.1', 'b.net')
+        # The server is changed while the old one is being waited for.
+        names.fetch.udp_dns = lambda address: n.want(['a.net', 'b.net'], '1.0.0.2', 'b.net')
+        n.refresh(['b.net', 'a.net'])
+        self.assertEqual((n.due, news), ({'b.net': 0, 'a.net': 0}, []))
+        # The node that is about to be used does not wait for its turn.
+        n.due.update({'a.net': 9999, 'b.net': 9999})
+        n.asked.add('b.net')
+        n.want(['a.net', 'b.net'], '1.0.0.2', 'b.net')
+        self.assertEqual((n.due, n.asked), ({'b.net': 0, 'a.net': 9999}, set()))
+
+    def test_a_mistake_does_not_end_the_lookups(self):
+        n, asked, news, clock = self.names({'a.net': (['45.0.0.1'], 60)})
+        turns = []
+
+        def lookups(wanted, server):
+            turns.append(wanted)
+            if len(turns) == 1:
+                raise ValueError('x')
+            return iter([('a.net', ['45.0.0.1'], 60)])
+        names.fetch.lookups = lookups
+        closing = threading.Event()
+        n.want(['a.net'], '1.0.0.1', 'a.net')
+        threading.Thread(target=n.watch, args=(closing,), daemon=True).start()
+        end = time.time() + 5
+        while not news and time.time() < end:
+            time.sleep(0.01)
+        n.wake.set()
+        while not n.known and time.time() < end:
+            time.sleep(0.01)
+        closing.set()
+        n.wake.set()
+        self.assertEqual((type(news[0]), list(n.known)), (ValueError, ['a.net']))
+
+    def test_names_without_a_server(self):
+        n, asked, news, clock = self.names({})
+        n.want(['n%d.net' % i for i in range(300)], '223.5.5.5')
+        n.refresh(list(n.due)[:names.BATCH])
+        self.assertEqual(news[0].key, 'noAnswer')
+        self.assertEqual(set(n.due.values()), {1000 + names.SILENT})
+
+    def test_servers(self):
+        n = self.names({})[0]
+        state = store.State()
+        state.manual = [nodes.parse('trojan://x@%s:%d' % pair) for pair in (('45.0.0.5', 443), ('a.net', 8443), ('8.8.8.8', 443), ('b.net', 1))]
+        n.known = {'a.net': {'45.0.0.1': 0, '2606:4700::9': 0, '10.0.0.1': 0}, 'b.net': {'45.0.0.2': 0}}
+        want = {('45.0.0.5', 443), ('45.0.0.1', 8443), ('2606:4700::9', 8443)}
+        self.assertEqual(n.servers(state, {}, ['a.net']), want)
+        self.assertIs(n.servers(state, {}, ['a.net']), n.servers(state, {}, ['a.net']))
+        text = rules.new_nodes(want)
+        self.assertIn('flush set inet qforpi nodes4\nadd element inet qforpi nodes4 { 45.0.0.1 . 8443, 45.0.0.5 . 443 }\n', text)
+        self.assertIn('nodes6 { 2606:4700::9 . 8443 }', text)
 
 
 class Faults(unittest.TestCase):

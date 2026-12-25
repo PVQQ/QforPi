@@ -1,4 +1,6 @@
 """Downloads, either directly or through the node, and checks through a node."""
+import collections
+import contextlib
 import hashlib
 import http.client
 import ipaddress
@@ -154,8 +156,8 @@ def check(path, limit, host='www.google.com'):
 QUERY = b'\x51\x50\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x06google\x03com\x00\x00\x01\x00\x01'
 
 
-def is_reply(data):
-    return len(data) >= 12 and data[:2] == QUERY[:2] and data[2] & 0x80
+def is_reply(data, number=QUERY[:2]):
+    return len(data) >= 12 and data[:2] == number and data[2] & 0x80
 
 
 def udp_dns(address, tries=2, wait=2.0):
@@ -196,32 +198,69 @@ def tcp_dns(path, tries=2, wait=4.0):
     return False
 
 
-def lookup(name, server, wait=1.5):
-    """Ask one DNS server for the addresses of a name. Return IPv4 before IPv6."""
-    try:
-        labels = b''.join(bytes([len(p)]) + p for p in name.encode('ascii').split(b'.'))
-    except (UnicodeError, ValueError):
-        return []
-    found = []
-    for kind in (1, 28):
-        query = os.urandom(2) + b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + labels + b'\x00' + bytes([0, kind, 0, 1])
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.settimeout(wait)
-            for _ in range(2):
-                try:
-                    s.connect((server, 53))
-                    s.send(query)
-                    reply = s.recv(4096)
-                except OSError:
-                    continue
-                if reply[:2] == query[:2]:
-                    found += addresses(reply, kind)
-                    break
-    return found
+def lookups(names, server, most=32, wait=1.5, tries=2, port=53):
+    """Ask one DNS server for the addresses of names, with no more than so many questions
+    open at a time. Yield each name with its addresses, IPv4 first, and the seconds that
+    they are good for. The addresses are None if the server did not answer. One that is
+    silent from the start is not asked any further, and nothing is said about the names
+    that did not get their turn."""
+    waiting, results, heard, start = collections.deque(), {}, False, time.monotonic()
+    for name in names:
+        try:
+            labels = b''.join(bytes([len(p)]) + p for p in name.encode('ascii').split(b'.')) + b'\0'
+        except (UnicodeError, ValueError):
+            yield name, [], 0
+            continue
+        results[name] = {}
+        waiting.extend((name, kind, labels, tries) for kind in (1, 28))
+    asked = {}      # number of the question: what it was, and until when to wait
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((server, port))
+        while waiting or asked:
+            now, finished = time.monotonic(), []
+            while waiting and len(asked) < most:
+                question = waiting.popleft()
+                number = os.urandom(2)
+                while number in asked:
+                    number = os.urandom(2)
+                asked[number] = question, now + wait
+                with contextlib.suppress(OSError):      # which counts as no answer
+                    s.send(number + b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + question[2] + bytes([0, question[1], 0, 1]))
+            s.settimeout(max(0.01, min(until for _, until in asked.values()) - now))
+            try:
+                reply = s.recv(4096)
+                # The server repeats the question.
+                question = asked.get(reply[:2], ((None,) * 4, 0))[0]
+                if question[2] and is_reply(reply, reply[:2]) and reply[12:12 + len(question[2])].lower() == question[2].lower():
+                    del asked[reply[:2]]
+                    heard = True
+                    finished.append((question, records(reply, question[1])))
+            except OSError:
+                pass
+            now = time.monotonic()
+            for number in [k for k, (_, until) in asked.items() if until <= now]:
+                question = asked.pop(number)[0]
+                if question[3] > 1:
+                    waiting.append((*question[:3], question[3] - 1))
+                else:
+                    finished.append((question, None))
+            if not heard and now - start >= tries * wait:
+                left = {name for name, _, _, left in waiting if left == tries}
+                for name in results:
+                    if name not in left:
+                        yield name, None, 0
+                return
+            for (name, kind, _, _), found in finished:
+                parts = results[name]
+                parts[kind] = found
+                if len(parts) == 2:
+                    every = [pair for k in (1, 28) for pair in parts[k] or ()]
+                    silent = parts[1] is None and not every
+                    yield name, None if silent else [ip for ip, _ in every], min((seconds for _, seconds in every), default=0)
 
 
-def addresses(reply, wanted=1):
-    """The addresses in a DNS reply: IPv4 for the type 1, IPv6 for 28."""
+def records(reply, wanted=1):
+    """The addresses in a DNS reply with their seconds: IPv4 for the type 1, IPv6 for 28."""
     found, pos = [], 12
     try:
         questions, answers = int.from_bytes(reply[4:6], 'big'), int.from_bytes(reply[6:8], 'big')
@@ -239,11 +278,15 @@ def addresses(reply, wanted=1):
             pos = skip(pos)
             kind, size = int.from_bytes(reply[pos:pos + 2], 'big'), int.from_bytes(reply[pos + 8:pos + 10], 'big')
             if kind == wanted and size == {1: 4, 28: 16}[wanted] and pos + 10 + size <= len(reply):
-                found.append(str(ipaddress.ip_address(reply[pos + 10:pos + 10 + size])))
+                found.append((str(ipaddress.ip_address(reply[pos + 10:pos + 10 + size])), int.from_bytes(reply[pos + 4:pos + 8], 'big')))
             pos += 10 + size
     except IndexError:
         pass
     return found
+
+
+def addresses(reply, wanted=1):
+    return [ip for ip, _ in records(reply, wanted)]
 
 
 def certificate(host, port, name):

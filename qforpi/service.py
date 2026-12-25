@@ -46,13 +46,13 @@ class Service:
         self.dns, self.six, self.node6 = '', '', False
         self.always = frozenset()
         self.failover = Failover(self)
-        self.names = Names()
+        self.names = Names(lambda: self.wake.set())
         self.clients = []
         self.own_dns = False
         self.events = collections.deque(maxlen=40)
         self.crashes = collections.deque(maxlen=4)
         # In the clock that starts with the Pi. LONG_AGO makes something due at once.
-        self.retry = self.resolved = 0
+        self.retry = 0
         self.checked = self.asked6 = LONG_AGO
         self.advertiser = ra.Advertiser()
         self.dhcp = dhcp.Server()
@@ -115,6 +115,7 @@ class Service:
             system.clean_up()
         threading.Thread(target=self.failover.watch, daemon=True).start()
         threading.Thread(target=self.watch_updates, daemon=True).start()
+        threading.Thread(target=self.names.watch, args=(self.closing,), daemon=True).start()
         while not self.closing.is_set():
             self.wake.clear()
             asked = self.asked
@@ -272,7 +273,8 @@ class Service:
         six = self.addressing(state, net)
         if six and not system.own_address(True):
             six = ''
-        names = Names.of(state, node, read)
+        names = self.follow_names(state, node, read)
+        self.names.wait(node.get('host', ''), 2)
         start = lambda: self.start_core(state, node, net, s, six, names)
         start()
         self.dns = config.proxy_dns(s)
@@ -289,10 +291,16 @@ class Service:
         if not system.policy_routes(True):
             raise Failure('firewall', 'ip rule')
         self.rules, self.failed, self.holding = None, False, False
-        self.resolved, self.targets = time.monotonic(), self.names.servers(state, node, names)
+        self.targets = self.names.servers(state, node, names)
         self.write_rules(net, self.targets, self.always, never)
         system.widen(True)
         self.live, self.have = node, want
+
+    def follow_names(self, state, node, read):
+        """Keep looking up the servers of all nodes. Return their names."""
+        names = self.names.of(state, node, read, system.read(rules_dir(state) + '/geo.json') + rules_dir(state))
+        self.names.want(names, state.settings['local'], node.get('host', ''))
+        return names
 
     def start_core(self, state, node, net, s, six, names):
         old, self.core = self.core, None
@@ -337,9 +345,7 @@ class Service:
             self.asked6, self.always = now, always
             self.node6 = self.has_ipv6()
         read = read_rules(state)
-        if now - self.resolved >= 600:
-            self.resolved = now
-            self.targets = self.names.servers(state, self.live, Names.of(state, self.live, read))
+        self.targets = self.names.servers(state, self.live, self.follow_names(state, self.live, read))
         self.write_rules(net, self.targets, always, never)
         if self.six:
             self.advertiser.update(net, {mac for mac, _ in self.clients} - never, now)

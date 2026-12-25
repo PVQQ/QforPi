@@ -22,7 +22,8 @@ def base(net, dns):
 
     dns answers clients that ask the Pi while the proxy is off.
 
-    The sets up and down count the bytes of each device, for the page."""
+    The sets up and down count the bytes of each device, for the page. seen6 has those
+    that send their IPv6 here."""
     six = '\n  meta nfproto ipv6 return' if not net.global6 else ''
     inbound = ''
     for version, name, family in (('ipv4', 'in4', 'ip'), ('ipv6', 'in6', 'ip6')):
@@ -51,6 +52,7 @@ def base(net, dns):
   fib daddr type != unicast return
   update @seen { ether saddr . ip saddr }
  }
+ set seen6 { type ether_addr; flags dynamic,timeout; timeout %(seen)ds; size 1024; }
  set up { type ether_addr; flags dynamic,timeout; timeout 1d; size 1024; }
  set down4 { type ipv4_addr; flags dynamic,timeout; timeout 1d; size 1024; }
  set down6 { type ipv6_addr; flags dynamic,timeout; timeout 1d; size 4096; }
@@ -60,6 +62,7 @@ def base(net, dns):
   fib daddr type != unicast return
   ip daddr %(lan)s return
   ip6 daddr { %(near6)s } return
+  meta nfproto ipv6 update @seen6 { ether saddr }
   update @up { ether saddr counter }
  }
  chain down {
@@ -104,6 +107,19 @@ def interval_set(name, kind, items):
     return ' set %s { type %s; flags interval;%s }\n' % (name, kind, ' elements = { %s }' % items if items else '')
 
 
+def node_list(servers, version):
+    return ', '.join('%s . %d' % pair for pair in sorted(servers) if (':' in pair[0]) == (version == 6))
+
+
+def new_nodes(servers):
+    """Commands that change only the servers of the nodes in the rules of the proxy."""
+    out = ''
+    for version in (4, 6):
+        text = node_list(servers, version)
+        out += 'flush set inet qforpi nodes%d\n' % version + ('add element inet qforpi nodes%d { %s }\n' % (version, text) if text else '')
+    return out
+
+
 def macs(found):
     return '{ %s }' % ', '.join(sorted(found))
 
@@ -115,11 +131,9 @@ def proxy(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
     Pi goes on answering the queries that are meant for the Pi. always and never hold the
     MAC addresses of devices that have a rule of their own."""
     dev = net.dev
-    v4 = [(a, p) for a, p in servers if ':' not in a]
-    v6 = [(a, p) for a, p in servers if ':' in a]
     out = interval_set('cn4', 'ipv4_addr', elements(cn[0], 4)) + interval_set('cn6', 'ipv6_addr', elements(cn[1], 6))
-    for name, kind, items in (('nodes4', 'ipv4_addr', v4), ('nodes6', 'ipv6_addr', v6)):
-        text = ', '.join('%s . %d' % pair for pair in sorted(items))
+    for name, kind, version in (('nodes4', 'ipv4_addr', 4), ('nodes6', 'ipv6_addr', 6)):
+        text = node_list(servers, version)
         out += ' set %s { type %s . inet_service;%s }\n' % (name, kind, ' elements = { %s }' % text if text else '')
     # Private networks, mainland addresses and the servers of the nodes stay away from
     # Xray. The last ones keep a device with a proxy of its own from using two.
@@ -184,17 +198,30 @@ def proxy(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
     return out
 
 
-def hold(net, never=()):
+def hold(net, never=(), always=(), cn=((), ()), limit=0):
     """While the proxy is about to start, nothing leaves the home network. Otherwise
-    devices would connect directly in the meantime, and learn wrong addresses."""
-    return chain('hold', 'filter hook prerouting priority mangle', [
+    devices would connect directly in the meantime, and learn wrong addresses. In strict
+    mode it stays like that while the proxy cannot run, except for the addresses in cn,
+    which would not use it anyway. With a limit it ends by itself after so many seconds.
+    That is for the time after a crash, when nobody may be left to end it."""
+    others = 'ether saddr != %s ' % macs(always) if always else ''
+    sets, free = '', []
+    for name, kind, family, version, pairs in (('cn4', 'ipv4_addr', 'ip', 4, cn[0]), ('cn6', 'ipv6_addr', 'ip6', 6, cn[1])):
+        if pairs:
+            sets += interval_set(name, kind, elements(pairs, version))
+            free.append(others + '%s daddr @%s return' % (family, name))
+    if limit:
+        sets += ' set holding { type inet_proto; flags timeout; elements = { tcp timeout %ds, udp timeout %ds } }\n' % (limit, limit)
+    return sets + chain('hold', 'filter hook prerouting priority mangle', [
         'iifname != "%s" return' % net.dev,
+        *(['meta l4proto != @holding return'] if limit else []),
         'meta mark & %#x != 0 return' % INBOUND,
         *(['ether saddr %s return' % macs(never)] if never else []),
         'meta l4proto { tcp, udp } th dport 53 drop',
         'fib daddr type != unicast return',
         'ip daddr { %s } return' % ', '.join(config.PRIVATE),
         'ip6 daddr { %s } return' % ', '.join(config.PRIVATE6),
+        *free,
         'meta l4proto { tcp, udp } drop'])
 
 
