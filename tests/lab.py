@@ -6,7 +6,6 @@
 
 Everything on the internet answers with the address that it was contacted from, so a
 test can tell whether a connection came through the node. Needs root."""
-import json
 import os
 import shutil
 import signal
@@ -14,7 +13,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 
 ROUTER_WAN, NODE, NODE6 = '121.0.0.2', '45.76.100.10', '2001:19f0:5:1::10'
 SITE, SITE6 = '93.184.215.14', '2606:2800:21f:cb07::1'          # abroad
@@ -120,6 +118,11 @@ def answer(query, poisoned):
     kind = int.from_bytes(query[pos + 1:pos + 3], 'big')
     question, name = query[12:pos + 5], '.'.join(labels).lower()
     known, record = NAMES.get(name), b''
+    if name.endswith('.silent'):
+        return b''
+    if name.endswith('.nodes.example.net'):
+        n = int(name[1:].split('.')[0])
+        known = '45.77.%d.%d' % (n >> 8, n & 255), None
     if known:
         four, six = known
         # What a resolver inside the wall says about names abroad.

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -90,14 +91,23 @@ class Panel:
         return self.wait() if s['enabled'] else s
 
 
+worlds = []
+
+
 def expect(name, got, want):
     good = re.search(want, str(got)) if isinstance(want, str) else got == want
     results.append(bool(good))
     print('%s %s%s' % ('ok  ' if good else 'FAIL', name, '' if good else ': got %r, want %r' % (got, want)), flush=True)
+    if not good and worlds:
+        with contextlib.suppress(Exception):
+            print('     now ' + time.strftime('%H:%M:%S', time.gmtime()))
+            for line in worlds[-1].panel.ok('report')['report'].partition('Recent events')[2].splitlines()[1:]:
+                print('     ' + line, flush=True)
 
 
 class World:
     def __init__(self, xray, rules, udp_dns=True, ipv6=SIX):
+        self.expected = set()       # errors that a test brings about
         self.folder = f = tempfile.mkdtemp(prefix='qforpi-test-')
         os.chmod(f, 0o755)
         self.xray, self.ipv6 = xray, ipv6
@@ -122,9 +132,20 @@ class World:
         self.env = {**os.environ, 'QFORPI_HOME': f + '/home', 'QFORPI_RUN': f + '/run', 'QFORPI_DATA': f + '/data', 'QFORPI_XRAY': xray, 'QFORPI_RULES': f + '/rules',
                     'QFORPI_DEBUG': '1', 'SSL_CERT_FILE': f + '/ca.pem', 'PYTHONPATH': os.path.dirname(HERE)}
         self.env = {k: v for k, v in self.env.items() if 'proxy' not in k.lower()}
+        # What systemd would say
+        os.makedirs(f + '/bin')
+        with open(f + '/bin/systemctl', 'w') as s:
+            s.write('#!/bin/sh\ncase "$1" in\nlist-jobs) cat %s/job 2>/dev/null;;\nshow) echo running;;\nesac\n' % f)
+        os.chmod(f + '/bin/systemctl', 0o755)
+        self.env['PATH'] = f + '/bin:' + self.env['PATH']
         lab.spawn('pi', sys.executable, '-m', 'qforpi', 'passwd', env=self.env, stdin=os.popen('echo "test password"')).wait()
+        end = time.time() + 30
+        while ipv6 and time.time() < end and not ('default' in lab.ns('pi', 'ip -6 route show default') and
+                                                  ' global ' in lab.ns('pi', 'ip -6 addr show dev eth0 -tentative')):
+            time.sleep(0.3)
         self.start_qforpi()
         self.panel = self.wait_panel()
+        worlds.append(self)
 
     def start_node(self):
         self.node = lab.spawn('inet', self.xray, 'run', '-config', self.folder + '/node.json', stdout=open(self.folder + '/node.log', 'a'))
@@ -139,6 +160,53 @@ class World:
         self.panel = self.wait_panel()
         self.panel.wait()
 
+    def crash(self, clean_up=True):
+        """End it without a warning, and do what systemd does after that."""
+        self.qforpi.kill()
+        self.qforpi.wait()
+        lab.sh('pkill -KILL -u qforpi xray', False)
+        if clean_up:
+            self.clean_up('signal')
+
+    def until_told(self, wanted=True, limit=60):
+        """Wait until the client uses the Pi for IPv6, or does not any more."""
+        end = time.time() + limit
+        while time.time() < end:
+            now = 'pref high' in lab.ns('client', 'ip -6 route show default')
+            if now == wanted:
+                break
+            if wanted:
+                self.client("web('%s')" % lab.MAINLAND)
+            time.sleep(1)
+        return now
+
+    def clean_up(self, result, job=''):
+        self.plan(job)
+        lab.spawn('pi', sys.executable, '-m', 'qforpi', 'cleanup', env={**self.env, 'SERVICE_RESULT': result}).wait()
+        self.plan('')
+
+    def plan(self, job):
+        with open(self.folder + '/job', 'w') as f:
+            f.write('123 qforpi.service %s running\n' % job if job else '')
+
+    def stop(self, job):
+        """systemctl stop, or the first half of a restart"""
+        self.plan(job)
+        self.qforpi.terminate()
+        self.qforpi.wait(20)
+        self.clean_up('success', job)
+
+    def direct(self, since=0):
+        """How many connections to a site abroad did not come through the node"""
+        with open(self.folder + '/log') as f:
+            return [line for line in f.read().splitlines() if line.startswith('tcp %s %s ' % (lab.ROUTER_WAN, lab.SITE))][since:]
+
+    def in_the_way(self):
+        """A program that takes a port of Xray, so that it cannot start."""
+        p = lab.spawn('pi', sys.executable, '-c', "import socket,time; s=socket.create_server(('127.0.0.1', 19531)); print('x', flush=True); time.sleep(600)", stdout=-1)
+        p.stdout.readline()
+        return p
+
     def wait_panel(self):
         for _ in range(100):
             with contextlib.suppress(OSError):
@@ -147,6 +215,8 @@ class World:
         raise SystemExit('no panel\n' + open(self.folder + '/qforpi.err').read())
 
     def close(self):
+        if self in worlds:
+            worlds.remove(self)
         errors = open(self.folder + '/qforpi.err').read() + open(self.folder + '/internet.err').read()
         self.qforpi.terminate()
         try:
@@ -156,7 +226,8 @@ class World:
             results.append(False)
         for p in (self.node, self.internet):
             p.kill()
-        expect('no errors were printed', errors, r'^$')
+        lines = [line for line in errors.splitlines() if re.sub(r' \(\d+ times\)$', '', line) not in self.expected]
+        expect('no errors were printed', '\n'.join(lines), r'^$')
         lab.destroy()
         shutil.rmtree(self.folder, ignore_errors=True)
 
@@ -208,7 +279,6 @@ def test_split(w):
     expect('udp', c("udp('%s'), udp('%s'), udp('%s', 443), udp('%s', 443)" % (lab.SITE, lab.MAINLAND, lab.SITE, lab.MAINLAND)),
            '^%s %s refused %s$' % (lab.NODE, lab.ROUTER_WAN, lab.ROUTER_WAN))
     log = open(w.folder + '/log').read()
-    asked = {(m[1], m[2]) for m in re.finditer(r'dns-tcp (\S+) (\S+)|udp (\S+) (\S+) 53', log)}
     expect('no name abroad was asked in the open', any('%s %s 53' % (lab.ROUTER_WAN, lab.DNS_FAR) in line for line in log.splitlines()), False)
     s = p.ok('state')
     expect('the client is listed', [d['ip'] for d in s['devices']], [lab.CLIENT])
@@ -249,11 +319,13 @@ while True:
 def test_robust(w):
     """What happens when things around the gateway change."""
     p, c = w.panel, w.client
+    w.expected = {'error in proxy: xrayEnded', 'error in proxy: core', 'error in proxy: timeout'}
     w.use('vless reality vision')
     far = "web('%s')" % lab.SITE
     lab.ns('pi', 'nft flush ruleset')
-    time.sleep(7)
-    expect('rules come back', c(far), '^' + lab.NODE)
+    time.sleep(1.5)
+    expect('rules come back at once', c(far), '^' + lab.NODE)
+    time.sleep(6)
     lab.sh('pkill -KILL -u qforpi xray')
     expect('nothing gets out meanwhile', lab.ROUTER_WAN in c("web('%s', timeout=2)" % lab.SITE), False)
     p.wait()
@@ -287,8 +359,7 @@ def test_robust(w):
     open(w.folder + '/run/hold', 'w').close()
     w.qforpi.terminate()
     w.qforpi.wait(20)
-    busy = lab.spawn('pi', sys.executable, '-c', "import socket,time; s=socket.create_server(('127.0.0.1', 19531)); time.sleep(300)")
-    time.sleep(0.5)
+    busy = w.in_the_way()
     w.start_qforpi()
     p = w.panel = w.wait_panel()
     end = time.time() + 90
@@ -300,17 +371,17 @@ def test_robust(w):
     busy.wait()
     p.apply('start')
     expect('another try is made at once', c(far), '^' + lab.NODE)
-    # A new address for the Pi
+    # A new address for the Pi, or rather a new prefix
+    core = lab.ns('pi', 'pgrep -u qforpi xray')
     lab.ns('pi', 'ip addr del 192.168.1.5/24 dev eth0')
     lab.ns('pi', 'ip addr add 192.168.1.5/25 dev eth0')
     lab.ns('pi', 'ip route replace default via 192.168.1.1')
     time.sleep(8)
     p.wait()
+    expect('its connections stay', lab.ns('pi', 'pgrep -u qforpi xray') == core, True)
     expect('after a change of the network', c("web('%s'), lookup('www.example.com')" % lab.SITE), '^%s \\S+ %s$' % (lab.NODE, lab.SITE))
     # Killed without a chance to clean up
-    w.qforpi.kill()
-    lab.sh('pkill -KILL -u qforpi xray', False)
-    time.sleep(0.5)
+    w.crash(clean_up=False)
     w.start_qforpi()
     p = w.panel = w.wait_panel()
     p.wait()
@@ -321,9 +392,226 @@ def test_robust(w):
     expect('still answers', big, 'True|False')
 
 
+def test_strict(w):
+    """Nothing goes out directly while the proxy cannot run."""
+    p, c = w.panel, w.client
+    w.expected = {'error in proxy: xrayEnded', 'error in proxy: core', 'error in proxy: timeout'}
+    second = lab.ns('other', 'cat /sys/class/net/eth0/address').strip()
+    lab.ns('other', 'ip route replace default via ' + lab.PI)
+    all_ways = "web('%s', timeout=2), udp('%s', timeout=1), lookup('www.example.com', timeout=1), lookup('www.example.com', server='8.8.8.8', timeout=1)" % (lab.SITE, lab.SITE)
+    far, near, nothing = "web('%s')" % lab.SITE, "web('%s')" % lab.MAINLAND, '^failed.* failed.* failed.* failed'
+    w.use('vless reality vision', strict=True)
+    p.ok('device', mac=second, name='TV', mode='direct')
+    expect('works as usual', (c(far), c(near), c(far, 'other')), "'%s \\S+', '%s \\S+', '%s " % (lab.NODE, lab.ROUTER_WAN, lab.ROUTER_WAN))
+    if w.ipv6:
+        w.until_told()
+    # A crash of the service, and the moment until systemd starts it again
+    w.crash()
+    expect('a crash lets nothing out', c(all_ways), nothing)
+    expect('but the mainland and a direct device', (c(near), c(far, 'other')), "'%s \\S+', '%s " % (lab.ROUTER_WAN, lab.ROUTER_WAN))
+    busy = w.in_the_way()
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    end = time.time() + 90
+    while p.ok('state')['status'] in ('off', 'starting', 'waiting') and time.time() < end:
+        time.sleep(1)
+    s = p.ok('state')
+    expect('neither does a proxy that cannot start', (s['status'] in ('core', 'timeout'), s['blocked'], c(all_ways)), "True, True, 'failed.* failed.* failed.* failed")
+    expect('still the mainland and a direct device', (c(near), c(far, 'other')), "'%s \\S+', '%s " % (lab.ROUTER_WAN, lab.ROUTER_WAN))
+    expect('others follow at once', p.ok('device', mac=second, mode='') and c("web('%s', timeout=2)" % lab.SITE, 'other'), '^failed')
+    lab.ns('pi', 'nft flush ruleset')
+    time.sleep(1.5)
+    expect('nor a firewall that was cleared', c(all_ways), nothing)
+    # Twice, as "systemctl restart nftables" does, with a repair in between or not
+    for pause in (0.1, 0.15, 0.25):
+        time.sleep(2)
+        for _ in range(2):
+            lab.ns('pi', 'nft flush ruleset')
+            time.sleep(pause)
+        time.sleep(1.5)
+        expect('not even if it was cleared twice', c("web('%s', timeout=1)" % lab.SITE), '^failed')
+    # In the middle of a start, too, when the loop is busy
+    p.ok('apply', options=p.options())
+    lab.ns('pi', 'nft flush ruleset')
+    time.sleep(0.7)
+    expect('not even during a start', c("web('%s', timeout=1)" % lab.SITE), '^failed')
+    if w.ipv6:
+        w.until_told()
+        expect('nor IPv6', (c("web('%s', timeout=2)" % lab.SITE6), 'pref high' in lab.ns('client', 'ip -6 route show default')), "'failed.*True")
+    p.ok('apply', options=p.options(strict=False))
+    end = time.time() + 90
+    while p.ok('state')['status'] in ('starting', 'waiting') and time.time() < end:
+        time.sleep(1)
+    expect('without strict mode it goes out', (p.ok('state')['blocked'], c(far)), "False, '%s " % lab.ROUTER_WAN)
+    busy.kill()
+    busy.wait()
+    p.apply('start', strict=True)
+    expect('and it works again', c(far), '^' + lab.NODE)
+    h = p.ok('health')
+    expect('the page tells what went wrong', {(e['where'], e['what']) for e in h['errors']} <= {('proxy', 'core'), ('proxy', 'timeout'), ('proxy', 'xrayEnded')} and len(h['errors']) > 0, True)
+    expect('and forgets it', p.ok('clearErrors')['errors'], [])
+    p.ok('stop')
+    expect('off means off', c(far), '^' + lab.ROUTER_WAN)
+    p.apply('start')
+
+    # A client that tries all the time, while all kinds of things happen
+    before = len(w.direct())
+    busy = lab.spawn('client', sys.executable, '-c', """
+import socket, time
+while True:
+    s = socket.socket(); s.settimeout(0.3)
+    try: s.connect(('%s', 80)); s.send(b'GET / HTTP/1.0\\r\\n\\r\\n'); s.recv(100)
+    except OSError: pass
+    s.close(); time.sleep(0.02)""" % lab.SITE)
+    lab.sh('pkill -KILL -u qforpi xray')
+    time.sleep(1)
+    p.wait()
+    r = p.ok('import', source=w.links['trojan tls'], group='manual')
+    p.ok('use', id=r['focus'])
+    p.wait()
+    p.ok('device', mac=second, mode='proxy')
+    p.apply(mode='global')
+    p.apply(mode='split')
+    lab.ns('pi', 'ip rule del pref 109')
+    time.sleep(6)
+    w.stop('restart')
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    w.crash()
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    expect('nothing got out in all this time', w.direct(before), [])
+    # Another interface takes over, and back again
+    lab.sh('ip link add p-wifi netns q-router type veth peer name wlan0 netns q-pi')
+    lab.ns('router', 'ip link set p-wifi master br0 up')
+    lab.ns('pi', 'ip link set wlan0 up')
+    lab.ns('pi', 'ip addr add 192.168.1.6/24 dev wlan0')
+    lab.ns('pi', 'ip route del default')
+    time.sleep(1)
+    before = len(w.direct())
+    time.sleep(1)
+    lab.ns('pi', 'ip route add default via 192.168.1.1 dev wlan0')
+    time.sleep(6)
+    p.wait()
+    expect('the new address works', w.client("web('%s')" % lab.SITE, 'other'), '.')
+    lab.ns('pi', 'ip route del default')
+    time.sleep(1)
+    lab.ns('pi', 'ip route add default via 192.168.1.1 dev eth0')
+    time.sleep(1.8)
+    before = len(w.direct())
+    time.sleep(6)
+    p.wait()
+    expect('nor with a new interface', (w.direct(before), c(far)), "\\[\\], '" + lab.NODE)
+    # The router names the Pi as the gateway to the Pi as well.
+    before = len(w.direct())
+    lab.ns('pi', 'ip route del default')
+    lab.ns('pi', 'ip route add default via 192.168.1.5', False)
+    time.sleep(7)
+    lab.ns('pi', 'ip route del default', False)
+    lab.ns('pi', 'ip route add default via 192.168.1.1')
+    time.sleep(3)
+    p.wait()
+    expect('nor without a network', w.direct(before), [])
+    busy.kill()
+
+    # The block after a crash ends by itself, in case that nobody is left who could end it.
+    w.crash()
+    with open(w.folder + '/run/strict') as f, open(w.folder + '/short', 'w') as short:
+        short.write(f.read().replace('300s', '3s'))
+    lab.ns('pi', 'nft -f %s/short' % w.folder)
+    now = c("web('%s', timeout=1)" % lab.SITE)
+    time.sleep(4)
+    expect('the block ends by itself', (now, c(far)), "'failed.*'" + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    # systemctl stop
+    w.stop('stop')
+    expect('stopped on purpose', c(far), '^' + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    w.crash(clean_up=False)
+    w.clean_up('timeout', 'stop')
+    expect('stopped, but it took too long', c(far), '^' + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    w.crash(clean_up=False)
+    late = threading.Timer(1, lambda: w.plan('stop'))
+    late.start()
+    lab.spawn('pi', sys.executable, '-m', 'qforpi', 'cleanup', env={**w.env, 'SERVICE_RESULT': 'signal'}).wait()
+    w.plan('')
+    expect('stopped just after a crash', c(far), '^' + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    expect('nothing is left of it', c(far), '^' + lab.NODE)
+
+
+def test_crowd(w):
+    """Hundreds of nodes, most of them with names that lead nowhere or are never answered."""
+    p, c = w.panel, w.client
+    link = 'trojan://x@%s:443?sni=x.example.com#%s'
+    links = [link % (h, h) for i in range(240) for h in ('z%d.nodes.example.net' % i,)]
+    w.use('vless reality vision')
+    start = time.time()
+    w.restart()
+    p, alone = w.panel, time.time() - start
+    p.ok('import', source='\n'.join(links), group='manual')
+    with open(w.folder + '/www/crowd', 'w') as f:
+        f.write('\n'.join(link % (h, h) for i in range(250) for h in ('q%d.silent' % i,)))
+    p.ok('import', source='https://www.google.com/crowd', name='crowd')
+
+    def facts():
+        text = p.ok('report')['report']
+        return {k: int(v) for k, v in re.findall(r'(threads|programs|node_names|looked_up)=(\d+)', text)}
+    start = time.time()
+    w.restart()
+    p = w.panel
+    took, most, end = time.time() - start, 0, time.time() + 60
+    expect('the start does not wait for them', (took < alone + 3, c("web('%s')" % lab.SITE)), "True, '" + lab.NODE)
+    while True:
+        f = facts()
+        most = max(most, f['threads'])
+        found = len(re.findall(r'45\.77\.', lab.ns('pi', 'nft list set inet qforpi nodes4')))
+        if found >= 240 or time.time() > end:
+            break
+        time.sleep(0.5)
+    expect('all are looked up', (found, f['node_names']), (240, 491))
+    expect('without a crowd of threads', most < 20, True)
+    time.sleep(12)
+    a = facts()
+    time.sleep(40)
+    b = facts()
+    expect('hardly any programs are started when nothing happens', b['programs'] - a['programs'] <= 12, True)
+    # New rules must not take much memory in the kernel, not even for a moment.
+    slab = lambda: int(re.search(r'Slab: *(\d+)', open('/proc/meminfo').read())[1])
+    mac = p.ok('state')['devices'][0]['mac']
+    peak, base, done = [0], slab(), threading.Event()
+
+    def watch():
+        while not done.is_set():
+            peak[0] = max(peak[0], slab() - base)
+            time.sleep(0.001)
+    t = threading.Thread(target=watch)
+    t.start()
+    for mode in ('proxy', 'direct', ''):
+        p.ok('device', mac=mac, mode=mode)
+    done.set()
+    t.join()
+    expect('new rules take little memory', peak[0] < 50000, True)
+    print('     kernel memory for new rules %.1f MB' % (peak[0] / 1024))
+    print('     threads %d, programs in 40 seconds %d, started after %.1f s' % (most, b['programs'] - a['programs'], took))
+    print('     ' + next(line for line in p.ok('report')['report'].splitlines() if line.startswith('memory_free')))
+
+
 def test_surroundings(w):
     """Homes that are not as simple as the drawing."""
     p, c = w.panel, w.client
+    w.expected = {'error in ipv6: ENODEV', 'error in ipv6: ENETDOWN', 'error in ipv6: ENXIO'}
     far = "web('%s')" % lab.SITE
     # A connection from before the proxy, and one that somebody opened from outside.
     old = lab.spawn('client', sys.executable, '-c', '''
@@ -617,6 +905,16 @@ def test_devices(w):
     w.restart()
     p = w.panel
     expect('kept over a restart', use(mac, p.ok('state')) >= use(mac, after), True)
+    time.sleep(17)
+    before = p.ok('state', watch=True)
+    c("big('%s')" % lab.SITE)
+    time.sleep(1)
+    w.crash()
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    time.sleep(2)
+    expect('a crash neither loses nor doubles it', round((use(mac, p.ok('state', watch=True))[0] - use(mac, before)[0]) / size, 1), 1.0)
     s = p.ok('forgetDevice', mac=mac)
     expect('forgotten', next((d['name'], d['today'][0] < 100000) for d in s['devices'] if d['mac'] == mac), ('', True))
 
@@ -754,6 +1052,28 @@ def test_ipv6(w):
         time.sleep(1)
     expect('the client prefers the Pi', lab.ns('client', 'ip -6 route show default'), 'pref high')
     expect('another device does not', 'pref high' in lab.ns('other', 'ip -6 route show default'), False)
+    c("web('%s')" % lab.MAINLAND6)
+    row = p.ok('state')['devices'][0]
+    expect('the page shows it', (row['ip'], row['ipv6']), (lab.CLIENT, 'taken'))
+    expect('and the device confirms it', p.ok('ipv6Check'), {'devices': {row['mac']: 'taken'}, 'rival': False})
+    # A switch with RA Guard
+    own = lab.ns('pi', 'cat /sys/class/net/eth0/address').strip()
+    if 'rror' not in lab.sh("""ip netns exec q-router nft -f - <<'R'
+table bridge guard {
+ chain f { type filter hook forward priority 0; ether saddr %s icmpv6 type nd-router-advert drop; }
+}
+R""" % own, False):
+        lab.ns('pi', 'nft flush set inet qforpi_base seen6')
+        lab.ns('client', 'ip -6 route del default via %s dev eth0' % re.search(r'via (\S+).*pref high', lab.ns('client', 'ip -6 route show default'))[1])
+        expect('a device that was not reached is found', p.ok('ipv6Check')['devices'], {row['mac']: 'around'})
+        lab.ns('router', 'nft delete table bridge guard')
+        end = time.time() + 70
+        while 'pref high' not in lab.ns('client', 'ip -6 route show default') and time.time() < end:
+            c("web('%s')" % lab.MAINLAND)
+            time.sleep(1)
+        expect('told again', 'pref high' in lab.ns('client', 'ip -6 route show default'), True)
+    else:
+        print('skip RA Guard: this kernel has no bridge tables')
     expect('proxied IPv6', c("web('%s'), udp('%s')" % (lab.SITE6, lab.SITE6)), '^%s \\S+ %s$' % (lab.NODE6, lab.NODE6))
     expect('direct IPv6 to the mainland', c("web('%s')" % lab.MAINLAND6), '^2001:470:1f05:1:')
     expect('quic', c("udp('%s', 443), udp('%s', 443)" % (lab.SITE6, lab.MAINLAND6)), '^(refused|failed.*) 2001:470')
@@ -789,6 +1109,14 @@ def test_ipv6(w):
     p.apply(ipv6='block')
     time.sleep(7)
     expect('taken again', 'pref high' in lab.ns('client', 'ip -6 route show default'), True)
+    # The router loses its IPv6 for a while. This is no reason to cut the connections.
+    p.apply(ipv6='proxy')
+    core = lab.ns('pi', 'pgrep -u qforpi xray')
+    lab.ns('pi', 'ip -6 route del default')
+    w.radvd.send_signal(signal.SIGSTOP)
+    expect('no IPv6 on the network', (w.until_told(False), p.ok('state')['net']['ipv6']), (False, False))
+    w.radvd.send_signal(signal.SIGCONT)
+    expect('back again without a new start', (w.until_told(), lab.ns('pi', 'pgrep -u qforpi xray') == core), (True, True))
     p.ok('stop')
     time.sleep(1)
     expect('given back at the end', 'pref high' in lab.ns('client', 'ip -6 route show default'), False)
@@ -803,7 +1131,7 @@ def main():
             print('skip ipv6: this kernel has none')
             continue
         print('== ' + name, flush=True)
-        w = World(xray, rules, udp_dns=name != 'no_udp_dns')
+        w = World(xray, rules, udp_dns=name != 'no_udp_dns', ipv6=SIX and name != 'crowd')
         try:
             tests[name](w)
         except (AssertionError, KeyError, TypeError, OSError) as e:
