@@ -33,6 +33,7 @@
     <div class="overview">
      <div class="headline"><strong id="status" role="status"></strong><button id="test" data-t="test"></button></div>
      <div id="statusDetail" class="result warn" hidden></div>
+     <div id="failNote" class="result warn" hidden></div>
      <div id="statusInfo">
       <div class="stat"><span id="nodeLabel"></span><b id="active"></b></div>
       <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
@@ -58,6 +59,8 @@
     <div class="links" id="addLinks"><button id="goAdd" data-t="new"></button><button id="goImport" data-t="addGroup"></button></div>
     <label class="row"><span data-t="failover"></span><input type="checkbox" role="switch" id="failover"></label>
     <p id="failoverHint" data-t="failoverHint" hidden></p>
+    <label class="row"><span data-t="strict"></span><input type="checkbox" role="switch" id="strict"></label>
+    <p id="strictHint" data-t="strictHint" hidden></p>
     <label class="row"><span data-t="boot"></span><input type="checkbox" role="switch" id="boot"></label>
    </section>
 
@@ -131,6 +134,7 @@
    <section id="devices" hidden>
     <div id="deviceRows"></div>
     <p id="deviceHint"></p>
+    <div class="links" id="ipv6Row" hidden><button id="ipv6Check" data-t="ipv6Check"></button></div>
     <details id="setup">
      <summary data-t="setup"></summary>
      <p id="setupHint"></p>
@@ -150,6 +154,13 @@
    </section>
 
    <section id="system" hidden>
+    <h2 data-t="pi"></h2>
+    <div class="row"><span data-t="cpu"></span><span id="cpu"></span></div>
+    <div class="row"><span data-t="memory"></span><span id="memory"></span></div>
+    <div class="row" id="heatRow"><span data-t="temperature"></span><span id="heat"></span></div>
+    <div class="row"><span data-t="diskFree"></span><span id="diskFree"></span></div>
+    <div id="trouble" class="result warn" role="status" hidden></div>
+    <h2 data-t="versions"></h2>
     <div class="row"><span>QforPi</span><div class="inline"><span id="appVersion"></span><button id="upgradeApp" data-t="upgradeNow" hidden></button></div></div>
     <div class="row"><span>Xray-core</span><div class="inline"><span id="coreVersion"></span><button id="upgradeCore" data-t="upgradeNow" hidden></button></div></div>
     <div class="links"><button id="checkUpgrade" data-t="checkUpgrade"></button></div>
@@ -159,6 +170,8 @@
     <div class="row"><span data-t="log"></span><div class="inline"><button id="report" data-t="report"></button><button id="download" data-t="download"></button></div></div>
     <p data-t="safeLog"></p>
     <pre id="output" hidden></pre>
+    <div class="row"><span data-t="errors"></span><div class="inline"><span id="noErrors" data-t="noErrors"></span><button id="clearErrors" data-t="clearErrors" hidden></button></div></div>
+    <div id="errorRows"></div>
     <h2 data-t="backup"></h2>
     <div class="row"><span data-t="allSettings"></span><div class="inline"><button id="backup" data-t="backupSave"></button><button id="restore" data-t="backupLoad"></button><input type="file" id="backupFile" accept=".json,application/json" hidden></div></div>
     <p data-t="backupHint"></p>

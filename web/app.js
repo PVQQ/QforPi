@@ -130,7 +130,7 @@ function closeEditor() {
 // --------------------------------------------------------------------- the page
 
 const fields = ['selected', 'mode', 'local', 'remote', 'direct', 'proxy', 'fallback', 'ipv6', 'udp', 'dnsTCP', 'resniff', 'keepDNS', 'quic',
-  'failover', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL'];
+  'failover', 'strict', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL'];
 const inputs = fields.slice(1);
 let state = null, busy = false, tab = 'general', timer, attempts = 0;
 let pending = false, sourceURL = '', adding = false, testing = false, switchTarget = '', missed = 0, latest = null;
@@ -222,7 +222,7 @@ function lock(value) {
   show('exceptions', el('mode').value !== 'custom');
   if (el('mode').value === 'custom') el('custom').open = true;
   show('localRow', el('mode').value !== 'global');
-  show('failoverHint', el('failover').checked);
+  show('failoverHint', el('failover').checked); show('strictHint', el('strict').checked);
   show('keepDNSRow', state.ownDNS || state.options.keepDNS); show('keepDNSHint', state.ownDNS || state.options.keepDNS);
   const timed = el('nodesEvery').value > 0 || el('geoEvery').value > 0;
   show('hourRow', timed); show('autoHint', timed);
@@ -232,13 +232,13 @@ function lock(value) {
 }
 
 function switchTo(name) {
-  tab = name; message(); clearSource(); closeEditor();
+  tab = name; checked = new Map(); message(); clearSource(); closeEditor();
   adding = false;
   all('nav button', n => n.setAttribute('aria-pressed', String(n.dataset.tab === tab)));
   all('section', n => { n.hidden = n.id !== tab; });
   show('actions', tab === 'general' || tab === 'network');
   lock(busy);
-  if (tab === 'devices' && !busy) { clearTimeout(timer); refresh(); }
+  if (['devices', 'system'].includes(tab) && !busy) { clearTimeout(timer); refresh(); }
 }
 function clearSource() { sourceURL = ''; el('source').value = ''; el('groupName').value = ''; }
 
@@ -362,6 +362,8 @@ function overview() {
   const known = has(state.status) ? state.status : 'service';
   text('status', t(known)); el('status').dataset.state = state.status;
   text('statusDetail', state.detail); show('statusDetail', !!state.detail && !running);
+  const failed = state.enabled && !['running', 'starting', 'waiting', 'off', 'ownGateway'].includes(state.status);
+  text('failNote', failed ? t(state.blocked ? 'blockedNow' : 'directNow') : ''); show('failNote', failed);
   show('statusInfo', !!o.selected);
   text('nodeLabel', t(running ? 'active' : 'savedNode'));
   const standby = nodeOf(state.standby);
@@ -391,6 +393,7 @@ const size = n => {
 const both = (pair, per = '') => '↓ ' + size(pair[0]) + per + ' ↑ ' + size(pair[1]) + per;
 // Rows stay in place, so that a list that is open does not close with every look.
 const deviceRows = new Map();
+let checked = new Map();    // what the last IPv6 check has found
 function deviceRow(mac) {
   const row = make('div'), parts = { row };
   row.className = 'device';
@@ -401,6 +404,7 @@ function deviceRow(mac) {
   parts.mode = make('select', undefined, head);
   for (const [value, key] of [['', 'deviceRules'], ['proxy', 'deviceProxy'], ['direct', 'deviceDirect']]) parts.mode.add(new Option(t(key), value));
   parts.where = make('small', undefined, row);
+  parts.six = make('small', undefined, row);
   const use = make('small', undefined, row);
   for (const k of ['now', 'today', 'days']) parts[k] = make('span', undefined, use);
   parts.mode.onchange = () => run('device', { mac, mode: parts.mode.value });
@@ -420,6 +424,10 @@ function deviceList() {
     if (box.children[i] !== p.row) box.insertBefore(p.row, box.children[i] || null);
     p.name.textContent = d.name || d.host || d.ip || d.mac;
     p.where.textContent = [d.online ? '' : t('deviceAway'), d.ip, d.mac].filter(Boolean).join(' · ');
+    // What the check has found holds until something new is known.
+    const [found, then] = checked.get(d.mac) || [], six = found && then === d.ipv6 ? found : d.ipv6;
+    p.six.textContent = d.ipv6 ? t('v6_' + six) : ''; p.six.hidden = !d.ipv6;
+    p.six.className = ['failed', 'around'].includes(six) ? 'danger' : '';
     p.now.textContent = d.online ? both(d.rate, '/s') : ''; p.now.hidden = !d.online;
     p.today.textContent = t('deviceToday') + ' ' + both(d.today);
     p.days.textContent = t('deviceDays') + ' ' + both(d.days);
@@ -448,7 +456,26 @@ function devices() {
   text('setup6', t(net && net.ipv6 ? 'setup6' : 'setupNo6'));
   text('setupHint', t(state.dhcp.on ? 'setupAuto' : 'setupHint')); show('manual', !state.dhcp.on);
   text('deviceHint', t(state.devices.length ? 'deviceHint' : 'deviceNone'));
+  show('ipv6Row', state.devices.some(d => d.ipv6));
   deviceList();
+}
+function health(h) {
+  const mb = n => Math.round(n / 1048576) + ' MB', names = list => list.map(k => t('t_' + k)).join(t('comma'));
+  text('cpu', h.cpu === null ? '…' : h.cpu + '%');
+  text('memory', mb(h.memory[0]) + ' / ' + mb(h.memory[1]) + (h.xray ? '\nXray ' + mb(h.xray) + ' · QforPi ' + mb(h.self) : ''));
+  text('heat', h.temperature + ' °C'); show('heatRow', h.temperature !== null);
+  text('diskFree', h.disk === null ? '—' : (h.disk / 1073741824).toFixed(1) + ' GB');
+  const words = [h.trouble.length ? t('troubleNow') + names(h.trouble) : '', h.before.length ? t('troubleBefore') + names(h.before) : ''].filter(Boolean);
+  text('trouble', words.length ? words.join('\n') + '\n' + t('troubleHint') : ''); show('trouble', words.length > 0);
+  const box = el('errorRows');
+  box.textContent = '';
+  for (const e of h.errors) {
+    const row = make('div', undefined, box);
+    row.className = 'device';
+    make('span', t(has('e_' + e.where) ? 'e_' + e.where : 'e_service') + (index ? '：' : ': ') + (has(e.what) ? t(e.what) : e.what), row);
+    make('small', when(e.last) + (e.count > 1 ? ' · ' + t('times').replace('%s', e.count) : ''), row);
+  }
+  show('noErrors', !h.errors.length); show('clearErrors', !!h.errors.length);
 }
 function versions() {
   text('version', 'v' + state.version);
@@ -512,7 +539,7 @@ function paint(next, action) {
 function schedule() {
   clearTimeout(timer);
   const soon = ['waiting', 'starting'].includes(state.status) && attempts++ < 65;
-  timer = setTimeout(() => soon ? run('poll') : refresh(), soon ? 1500 : tab === 'devices' ? 3000 : 10000);
+  timer = setTimeout(() => soon ? run('poll') : refresh(), soon ? 1500 : ['devices', 'system'].includes(tab) ? 3000 : 10000);
 }
 // Devices, a standby node or a failure can turn up at any time. Unsaved fields stay.
 async function refresh() {
@@ -520,6 +547,7 @@ async function refresh() {
   try {
     const next = await call('state', { watch: tab === 'devices' });
     if (!busy) { attempts = 0; paint(next, 'refresh'); lock(false); }
+    if (tab === 'system') health(await call('health'));
   } catch (e) { if (e.message === 'login') return; }
   schedule();
 }
@@ -705,6 +733,23 @@ el('apply').onclick = () => run('apply', { options: getOpts() });
 el('dnsCheck').onclick = () => run('dnsCheck');
 el('report').onclick = () => run('report');
 el('download').onclick = () => run('report', { download: true });
+el('clearErrors').onclick = async () => { try { health(await call('clearErrors')); } catch (e) { /* the next look shows them again */ } };
+el('ipv6Check').onclick = async () => {
+  if (busy) return;
+  clearTimeout(timer); lock(true); message(t('ipv6Checking'));
+  try {
+    const r = await call('ipv6Check');
+    if (tab !== 'devices') message();
+    else if (r.error) message(complaint(r.error), true);
+    else {
+      const found = Object.entries(r.devices), around = found.some(pair => pair[1] === 'around');
+      checked = new Map(found.map(([mac, way]) => [mac, [way, state.devices.find(d => d.mac === mac)?.ipv6]]));
+      message([t(around ? 'ipv6Around' : found.length ? 'ipv6Checked' : 'ipv6Nobody'), r.rival ? t('ipv6Rival') : ''].filter(Boolean).join('\n'), around || r.rival);
+      deviceList();
+    }
+  } catch (e) { if (e.message === 'login') return; message(t('service'), true); }
+  lock(false); schedule();
+};
 
 const dhcpWish = on => ({ on, from: el('dhcpFrom').value.trim(), to: el('dhcpTo').value.trim() });
 el('dhcpOn').onchange = () => {

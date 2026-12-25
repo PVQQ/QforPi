@@ -140,7 +140,7 @@ check	Google did not return HTTPS 204 via the active node.	当前节点访问 Go
 dnsFail	The QforPi resolver returned no IPv4 address for Google.	QforPi 未能解析 Google 的 IPv4 地址。	QforPi 無法解析 Google 的 IPv4 位址。
 settings	Check the DNS addresses and the other settings.	请检查 DNS 地址和其他设置。	請檢查 DNS 位址和其他設定。
 geoEntry	These rules lack a category that is needed. Current rules kept. Missing:	这份规则缺少需要的分类，已保留当前规则。缺少：	這份規則缺少需要的分類，已保留目前規則。缺少：
-core	Xray could not run. Check the node. Traffic goes out directly, and QforPi tries again every minute.	Xray 无法运行，请检查节点。目前流量直连，QforPi 每分钟会重试一次。	Xray 無法執行，請檢查節點。目前流量直連，QforPi 每分鐘會重試一次。
+core	Xray could not run. Check the node. QforPi tries again every minute.	Xray 无法运行，请检查节点。QforPi 每分钟会重试一次。	Xray 無法執行，請檢查節點。QforPi 每分鐘會重試一次。
 firewall	The firewall rules could not be set.	防火墙规则设置失败。	防火牆規則設定失敗。
 starting	Starting Xray…	正在启动 Xray…	正在啟動 Xray…
 waiting	Waiting for network	等待网络就绪	等待網路就緒
@@ -325,3 +325,48 @@ restored	The backup has been restored.	已从备份恢复。	已從備份還原�
 restoreRules	The proxy stays off, because the rules here have no category	代理先没有启用，因为现在的规则里没有这个分类：	代理先不啟用，因為目前的規則中沒有這個分類：
 restoreDHCP	DHCP stays off. Turn it on under Devices once the network is ready.	DHCP 先没有打开，网络准备好以后到「设备」页打开。	DHCP 先不開啟，網路準備好後到「裝置」頁開啟。
 badBackup	This file is not a backup of QforPi, or it is damaged.	这个文件不是 QforPi 的备份，或者已经损坏。	此檔案不是 QforPi 的備份，或已損壞。
+strict	Strict mode: go offline when the proxy fails	严格模式：代理出错时断网	嚴格模式：代理出錯時斷網
+strictHint	Normally devices connect directly while the proxy cannot run. With this on they go offline until it is back. Devices set to Always direct are not affected.	代理运行不了的时候，平时会改成直连。打开这个就先断网，等代理恢复，不会直连出去。设为「全部直连」的设备不受影响。	代理無法執行的時候，平時會改成直連。開啟後會先斷網，等代理恢復，不會直連出去。設為「全部直連」的裝置不受影響。
+directNow	All traffic goes out directly for now.	现在所有流量都是直连的。	目前所有流量都是直連的。
+blockedNow	Strict mode is on, so nothing goes out directly. Devices are offline until the proxy is back.	严格模式已生效，没有改成直连。代理恢复之前，设备上不了网。	嚴格模式已生效，沒有改成直連。代理恢復之前，裝置無法上網。
+v6_taken	IPv6 goes through this Pi	IPv6 走树莓派	IPv6 走樹莓派
+v6_told	IPv6: told to use this Pi, no traffic seen yet	IPv6 已通知，还没看到流量	IPv6 已通知，尚未看到流量
+v6_failed	IPv6: could not tell the device, trying again	IPv6 通知没发出去，正在重试	IPv6 通知未送出，正在重試
+v6_around	IPv6 probably goes around this Pi	IPv6 可能没走树莓派	IPv6 可能沒走樹莓派
+v6_unknown	IPv6: cannot be told, the device does not answer	IPv6 看不出来，这台设备不回应测试	IPv6 無法判斷，此裝置不回應測試
+ipv6Check	Check IPv6	检查 IPv6	檢查 IPv6
+ipv6Checking	Asking the devices…	正在检查，几秒钟就好…	正在檢查，幾秒鐘就好…
+ipv6Checked	Done. The result is next to each device.	检查完了，结果写在每台设备下面。	檢查完畢，結果寫在每台裝置下方。
+ipv6Around	The IPv6 of some devices seems to go around this Pi, which means without the proxy. The usual reason is RA Guard on a router or switch. If that cannot be turned off, turn off IPv6 on the main router. On a Windows computer, its firewall can cause this result as well.	有设备的 IPv6 好像绕过了树莓派，没走代理。多半是路由器或交换机开着 RA Guard，关不掉的话，可以在主路由上关闭 IPv6。如果是 Windows 电脑，也可能只是它的防火墙挡住了测试。	有裝置的 IPv6 好像繞過了樹莓派，沒走代理。多半是路由器或交換器開著 RA Guard，無法關閉的話，可以在主路由上關閉 IPv6。如果是 Windows 電腦，也可能只是它的防火牆擋住了測試。
+ipv6Rival	The main router announces its IPv6 with high preference as well, so devices may pick either. Set it to medium if you can.	主路由的 IPv6 通告优先级也是「高」，设备可能选它，不选树莓派。能改的话调成「中」。	主路由的 IPv6 通告優先順序也是「高」，裝置可能選它而不選樹莓派。可以的話請調成「中」。
+ipv6Off	The Pi does not manage IPv6 at the moment, so there is nothing to check.	现在没有接管 IPv6，不用检查。	目前沒有接管 IPv6，不用檢查。
+pi	Raspberry Pi	树莓派	樹莓派
+cpu	Processor	CPU 占用	CPU 使用率
+memory	Memory in use	已用内存	已用記憶體
+temperature	Temperature	温度	溫度
+diskFree	Free storage	剩余存储空间	剩餘儲存空間
+troubleNow	Now: 	现在：	目前：
+troubleBefore	Since the start: 	开机后出现过：	開機後出現過：
+troubleHint	This makes the Pi slower. Use a better power supply or cable, or give it more air.	这些会让树莓派变慢。换个好一点的电源和线，或者改善散热。	這會讓樹莓派變慢。換個好一點的電源和線，或改善散熱。
+t_power	not enough power	供电不足	供電不足
+t_slow	slowed down	降频	降頻
+t_hot	too hot	温度过高	溫度過高
+versions	Versions	版本	版本
+errors	Errors	错误记录	錯誤記錄
+noErrors	None	没有	沒有
+clearErrors	Clear	清空	清空
+times	%s times	共 %s 次	共 %s 次
+e_proxy	Proxy	代理	代理
+e_ipv6	IPv6 announcement	IPv6 通知	IPv6 通知
+e_traffic	Traffic figures	流量统计	流量統計
+e_update	Automatic update	自动更新	自動更新
+e_dhcp	DHCP	DHCP	DHCP
+e_failover	Switching nodes	自动切换	自動切換
+e_names	Names of the nodes	节点域名	節點網域
+e_firewall	Firewall	防火墙	防火牆
+e_service	QforPi	QforPi	QforPi
+e_page	This page	管理页	管理頁
+e_pi	Raspberry Pi	树莓派	樹莓派
+noAnswer	The direct DNS server does not answer.	直连 DNS 没有回应。	直連 DNS 沒有回應。
+xrayEnded	Xray ended unexpectedly.	Xray 意外退出。	Xray 意外結束。
+ipv6Nobody	There is no device to check at the moment.	现在没有能检查的设备。	目前沒有可檢查的裝置。

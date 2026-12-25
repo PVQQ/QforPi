@@ -120,7 +120,7 @@ summary:focus-visible{outline:2px solid #6984ff;outline-offset:2px}
 h3 button{font-weight:400;margin-left:12px}
 #attrs .row>textarea{font:13px/1.5 ui-monospace,Monaco,monospace}
 #insecure button{text-decoration:underline;color:inherit}
-#insecure,#statusDetail{margin:12px 0}
+#insecure,#statusDetail,#failNote{margin:12px 0}
 .device{display:grid;gap:3px;padding:11px 15px;border-bottom:1px solid var(--line)}
 .device div{display:flex;align-items:center;gap:12px}
 .device strong{font-weight:600;overflow-wrap:anywhere}
@@ -129,6 +129,9 @@ h3 button{font-weight:400;margin-left:12px}
 .device small{font-size:13px;color:var(--hint);overflow-wrap:anywhere}
 .device small span{display:inline-block;margin-right:16px}
 .device.away strong{color:var(--hint)}
+.device small.danger{color:#bb3d33}
+#memory{white-space:pre-line}
+#trouble{margin:12px 0}
 .range input{text-align:center;padding:6px 4px}
 .range span{flex:none}
 #dhcpWarn{margin:12px 0}
