@@ -24,7 +24,7 @@ class State:
         self.groups = data.get('groups') or []
         self.manual = data.get('manual') or []
         self.node = data.get('node') or {}
-        self.settings = {**config.DEFAULTS, **{k: v for k, v in (data.get('settings') or {}).items() if k in config.DEFAULTS}}
+        self.settings = {**config.DEFAULTS, **{k: v for k, v in config.carry_over(data.get('settings') or {}).items() if k in config.DEFAULTS}}
         self.geo = data.get('geo') or ''
         self.pins = data.get('pins') or {}
         self.enabled = bool(data.get('enabled'))

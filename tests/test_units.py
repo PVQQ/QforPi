@@ -18,7 +18,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import (Failure, api, config, core, devices, dhcp, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system,    # noqa: E402
+from qforpi import (Failure, api, config, core, devices, dhcp, direct, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system,    # noqa: E402
                     updates, web)
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
@@ -962,8 +962,150 @@ class Restarts(unittest.TestCase):
         self.assertEqual(svc.reason(want(net())), 'settings+ipv6')
         svc.have = want(net())
         self.assertEqual((same(routed6=False), same(global6=[])), (True, True))
-        state.settings['strict'] = state.settings['failover'] = True
+        state.settings['strict'], state.settings['failover'] = 'always', True
         self.assertTrue(same())
+
+
+class Failures(unittest.TestCase):
+    """The three choices for a proxy that cannot run"""
+
+    def test_settings_of_older_versions(self):
+        self.assertEqual([config.check({'strict': v})['strict'] for v in (False, True, '', 'block', 'always')], ['', 'block', '', 'block', 'always'])
+        with self.assertRaises(Failure):
+            config.check({'strict': 'x'})
+        old = store.State({'settings': {'strict': True}})
+        self.assertEqual(old.settings['strict'], 'block')
+        data = {**store.backup(store.State()), 'settings': {**config.DEFAULTS, 'strict': True}}
+        self.assertEqual(store.from_backup(data).settings['strict'], 'block')
+        self.assertEqual(store.State({'settings': {'strict': False}}).settings['strict'], '')
+        self.assertEqual(store.State().settings['strict'], '')
+
+    def test_what_is_left_for_a_crash(self):
+        svc, state = service.Service(store.Store(), 8866), store.State()
+        state.node, state.enabled = nodes.parse(REALITY), True
+        found = []
+        for choice in ('', 'block', 'always', 'block', ''):
+            state.settings['strict'] = choice
+            svc.strict_file(NET, state)
+            text = system.read(system.STRICT)
+            found.append(('drop' in text, 'timeout 300s' in text))
+        self.assertEqual(found, [(False, False), (True, True), (True, False), (True, True), (False, False)])
+
+    def test_ipv6_of_the_devices(self):
+        """What the loop has the devices told, while all is well and when IPv6 goes away"""
+        gone = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'dc:a6:32:11:22:33', 'fe80::1', [], True)
+        for choice, lifetime, stops in (('', 900, 1), ('block', 900, 0), ('always', 9000, 0)):
+            svc, state, told = service.Service(store.Store(), 8866), store.State(), []
+            state.enabled, state.node, state.devices = True, nodes.parse(REALITY), {TV: {'name': '', 'mode': 'direct'}}
+            state.settings['strict'] = choice
+            svc.clients, svc.six, svc.hosts = [(PHONE, '192.168.1.20'), (TV, '192.168.1.21')], 'proxy', []
+            svc.seen_state, svc.live = state, state.node
+            svc.seen_live = svc.live
+            svc.write_rules = lambda *a: None
+            svc.advertiser = types.SimpleNamespace(net=1, update=lambda net, macs, now, lifetime: told.append((macs, lifetime)), stop=lambda: told.append('stop'))
+            svc.maintain(state, NET, 1000, False)
+            svc.maintain(state, gone, 1005, False)      # a new prefix takes a moment
+            self.assertEqual(told, [({PHONE}, lifetime)])
+            svc.maintain(state, gone, 1020, False)
+            self.assertEqual(told[1:], ['stop'] * stops)
+
+    def test_the_end_of_a_block_does_not_move(self):
+        """However often the service crashes, the time counts from the first one."""
+        done, ran = [], [False]
+        for name, new in {'read': lambda path: 'table', 'planned': lambda: 'start', 'shutting_down': lambda: False, 'restarting': lambda: False,
+                          'nft': lambda text: done.append('hold') or '', 'run': lambda *a, **k: (ran[0], ''), 'clean_up': lambda keep=False: done.append(keep)}.items():
+            self.addCleanup(setattr, system, name, getattr(system, name))
+            setattr(system, name, new)
+        system.after_service('exit-code')
+        ran[0] = True       # the set is there now
+        system.after_service('exit-code')
+        system.after_service('exit-code')
+        self.assertEqual(done, ['hold', True, True, True])
+
+    def test_the_way_out_does_not_ask_xray(self):
+        st = store.Store()
+        state = st.read()
+        state.manual, state.enabled = [nodes.parse(REALITY)], True
+        state.choose(state.manual[0])
+        state.settings['strict'] = 'always'
+        st.save(state)
+        svc, asked = service.Service(st, 8866), []
+        svc.changed = lambda **k: None
+        self.addCleanup(setattr, core, 'refuses', core.refuses)
+        core.refuses = lambda n: asked.append(n) or 'broken'
+        a = api.Api(svc)
+        a.call({'action': 'apply', 'options': {**state.settings, 'strict': ''}})
+        self.assertEqual((st.look().settings['strict'], asked), ('', []))
+        with self.assertRaises(Failure):        # but another node has to work
+            other = nodes.parse('trojan://x@example.org:443')
+            state = st.read()
+            state.manual.append(other)
+            st.save(state)
+            a.call({'action': 'apply', 'options': {**state.settings, 'selected': other['id']}})
+        self.assertEqual(len(asked), 1)
+
+
+class Direct(unittest.TestCase):
+    """The command that lifts a block"""
+
+    def lift(self, starts=True, saves=True, net=NET, enabled=True, answers='off'):
+        st = store.Store()
+        state = st.read()
+        state.node, state.enabled, state.settings['strict'], state.dhcp['on'] = nodes.parse(REALITY), enabled, 'always', True
+        st.save(state)
+        with open(system.STRICT, 'w') as f:
+            f.write('table')
+        done, kernel = [], types.SimpleNamespace(tables={'qforpi': 1}, forward='0')
+
+        def run(*a, **k):
+            if a[:2] == ('systemctl', 'start'):
+                done.append('start')
+                with open(folder + '/status', 'w') as f:
+                    f.write(answers)
+                kernel.forward = '1'
+            return (starts if a[1:2] == ('start',) else True), ''
+
+        def fails(state):
+            raise Failure('disk')
+        read = system.read
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for target, name, new in ((system, 'run', run), (system, 'tables', lambda: kernel.tables), (system, 'find_net', lambda dev: (net, '')),
+                                      (system, 'clean_up', lambda *a, **k: kernel.tables.pop('qforpi', None)), (system, 'answers_dns', lambda addr: False),
+                                      (system, 'replace', lambda name, body: kernel.tables.update({name: 1}) or done.append(name)),
+                                      (system, 'be_router', lambda net: setattr(kernel, 'forward', '1')), (system, 'make_way', lambda *a: None),
+                                      (system, 'read', lambda path: kernel.forward if path.endswith('ip_forward') else read(path)),
+                                      (direct, 'time', types.SimpleNamespace(sleep=lambda s: None))) + (() if saves else ((store.Store, 'put', lambda self, s: fails(s)),)):
+                stack.callback(setattr, target, name, getattr(target, name))
+                setattr(target, name, new)
+            with contextlib.redirect_stdout(out):
+                code = direct.lift(8866, '')
+        return code, done, out.getvalue(), store.Store().read().enabled, os.path.exists(system.STRICT)
+
+    def test_like_the_page(self):
+        code, done, out, enabled, held = self.lift()
+        self.assertEqual((code, done, enabled, held), (0, ['start'], False, False))
+        self.assertIn('要重新打开，到管理页启用', out)
+        self.assertNotIn('DHCP', out)       # which goes on
+
+    def test_service_that_does_not_come_back(self):
+        for how in ({'starts': False}, {'answers': 'starting'}):
+            code, done, out, enabled, held = self.lift(**how)
+            self.assertEqual((code, done, enabled, held), (0, ['start', 'qforpi_base'], False, False))
+            self.assertIn('重新运行一遍安装命令', out)
+            self.assertIn('重新打开 DHCP', out)
+
+    def test_settings_that_cannot_be_saved(self):
+        """The service would read that the proxy is on, and block again."""
+        code, done, out, enabled, held = self.lift(saves=False)
+        self.assertEqual((code, done, enabled, held), (0, ['qforpi_base'], True, False))
+        self.assertIn('还会按原来的设置运行', out)
+
+    def test_no_network(self):
+        code, done, out, enabled, held = self.lift(starts=False, net=None)
+        self.assertEqual((code, held), (direct.GONE_WRONG, False))
+        self.assertIn('没有成功', out)
+        self.assertNotIn('现在直连', out)
 
 
 class AfterTheService(unittest.TestCase):
@@ -976,6 +1118,8 @@ class AfterTheService(unittest.TestCase):
                           'stop_forwarding': lambda: done.append('shut'), 'clean_up': lambda keep=False: done.append('keep' if keep else 'free')}.items():
             self.addCleanup(setattr, system, name, getattr(system, name))
             setattr(system, name, new)
+        self.addCleanup(setattr, system, 'run', system.run)
+        system.run = lambda *a, **k: (False, '')
         self.addCleanup(setattr, system, 'time', system.time)
         system.time = types.SimpleNamespace(sleep=lambda seconds: None, time=time.time)
         system.after_service(result)

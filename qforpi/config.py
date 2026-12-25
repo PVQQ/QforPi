@@ -32,7 +32,9 @@ DEFAULTS = {
     'keepDNS': False,       # leave queries to the Pi itself to Pi-hole and the like
     'resniff': False,       # connect to the name in the TLS hello, not to the address
     'failover': False,
-    'strict': False,        # let nothing out directly while the proxy cannot run
+    # While the proxy cannot run: empty for direct connections, block to let nothing out, or
+    # always to do so even if QforPi itself does not come back from a crash.
+    'strict': '',
     'boot': True,
     'fetch': 'auto',        # how downloads leave the Pi: auto, proxy or direct
     'nodesEvery': 0,        # days between updates, 0 for never
@@ -44,6 +46,7 @@ DEFAULTS = {
 # What Xray and the rules do not depend on.
 PASSIVE = ('selected', 'failover', 'strict', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL')
 CHOICES = {'mode': ('split', 'global', 'custom'), 'fallback': ('proxy', 'direct'), 'ipv6': ('proxy', 'block', 'direct'),
+           'strict': ('', 'block', 'always'),
            'fetch': ('auto', 'proxy', 'direct'), 'nodesEvery': (0, 1, 3, 7), 'geoEvery': (0, 1, 3, 7), 'hour': range(24)}
 CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.!-]*(@[a-z0-9_!-]+)?')
 PRIVATE = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
@@ -59,9 +62,16 @@ def valid_url(url):
         return False
 
 
+def carry_over(values):
+    """The settings of an older version in the form that this one has."""
+    if isinstance(values.get('strict'), bool):
+        return {**values, 'strict': 'block' if values['strict'] else ''}
+    return values
+
+
 def check(values):
     """Return complete settings, or raise."""
-    s = dict(DEFAULTS)
+    s, values = dict(DEFAULTS), carry_over(values)
     for key, usual in DEFAULTS.items():
         if key not in values:
             continue

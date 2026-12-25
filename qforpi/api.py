@@ -91,7 +91,10 @@ class Api:
 
     def do_apply(self, request):
         s = config.check(request.get('options') or {})
-        self.ask_xray(s['selected'], 'chooseFirst')
+        now = self.store.look()
+        if not now.enabled or s['selected'] != now.node.get('id'):
+            # Otherwise nothing gets worse, and what else has been changed may be the remedy.
+            self.ask_xray(s['selected'], 'chooseFirst')
         with self.store.lock:
             state = self.store.read()
             n = state.find(s['selected'])[0]

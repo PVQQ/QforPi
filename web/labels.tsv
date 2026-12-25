@@ -325,10 +325,15 @@ restored	The backup has been restored.	已从备份恢复。	已從備份還原�
 restoreRules	The proxy stays off, because the rules here have no category	代理先没有启用，因为现在的规则里没有这个分类：	代理先不啟用，因為目前的規則中沒有這個分類：
 restoreDHCP	DHCP stays off. Turn it on under Devices once the network is ready.	DHCP 先没有打开，网络准备好以后到「设备」页打开。	DHCP 先不開啟，網路準備好後到「裝置」頁開啟。
 badBackup	This file is not a backup of QforPi, or it is damaged.	这个文件不是 QforPi 的备份，或者已经损坏。	此檔案不是 QforPi 的備份，或已損壞。
-strict	Strict mode: go offline when the proxy fails	严格模式：代理出错时断网	嚴格模式：代理出錯時斷網
-strictHint	Normally devices connect directly while the proxy cannot run. With this on they go offline until it is back. Devices set to Always direct are not affected.	代理运行不了的时候，平时会改成直连。打开这个就先断网，等代理恢复，不会直连出去。设为「全部直连」的设备不受影响。	代理無法執行的時候，平時會改成直連。開啟後會先斷網，等代理恢復，不會直連出去。設為「全部直連」的裝置不受影響。
+strict	When the proxy cannot run	代理出错时	代理出錯時
+strictOff	Connect directly	改成直连	改成直連
+strictBlock	Go offline until it is back	断网，等代理恢复	斷網，等代理恢復
+strictAlways	Never connect directly	始终禁止直连	始終禁止直連
+strictOffHint	All traffic goes out directly until the proxy is back, so nobody is offline.	代理运行不了的时候，所有流量先直连，免得全家断网。	代理無法執行的時候，所有流量先直連，以免全家斷網。
+strictBlockHint	Devices go offline instead of connecting directly. Only if QforPi itself crashes and does not start again within five minutes, they connect directly. Devices set to Always direct are not affected.	代理运行不了的时候先断网，不会直连出去。只有 QforPi 自己崩溃，五分钟都没能重新启动，才会恢复直连。设为「全部直连」的设备不受影响。	代理無法執行的時候先斷網，不會直連出去。只有 QforPi 自己當掉，五分鐘都沒能重新啟動，才會恢復直連。設為「全部直連」的裝置不受影響。
+strictAlwaysHint	Devices go offline instead of connecting directly, however long QforPi itself is down, until the proxy runs again or you turn QforPi off here. If this page does not open, run “sudo qforpi direct” on the Pi. Devices set to Always direct are not affected.	代理运行不了就一直断网，QforPi 自己崩溃多久都一样，直到代理恢复，或者你在这里关掉 QforPi。页面打不开的话，在树莓派上运行 sudo qforpi direct。设为「全部直连」的设备不受影响。	代理無法執行就一直斷網，QforPi 自己當掉多久都一樣，直到代理恢復，或者你在這裡關掉 QforPi。頁面打不開的話，在樹莓派上執行 sudo qforpi direct。設為「全部直連」的裝置不受影響。
 directNow	All traffic goes out directly for now.	现在所有流量都是直连的。	目前所有流量都是直連的。
-blockedNow	Strict mode is on, so nothing goes out directly. Devices are offline until the proxy is back.	严格模式已生效，没有改成直连。代理恢复之前，设备上不了网。	嚴格模式已生效，沒有改成直連。代理恢復之前，裝置無法上網。
+blockedNow	Devices are offline, as you have chosen, and nothing goes out directly. They are back once the proxy runs.	已按你的设置断网，没有改成直连。代理恢复之前，设备上不了网。	已依你的設定斷網，沒有改成直連。代理恢復之前，裝置無法上網。
 v6_taken	IPv6 goes through this Pi	IPv6 走树莓派	IPv6 走樹莓派
 v6_told	IPv6: told to use this Pi, no traffic seen yet	IPv6 已通知，还没看到流量	IPv6 已通知，尚未看到流量
 v6_failed	IPv6: could not tell the device, trying again	IPv6 通知没发出去，正在重试	IPv6 通知未送出，正在重試

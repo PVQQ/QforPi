@@ -5,14 +5,14 @@ import signal
 import sys
 import threading
 
-from . import HOME, RUN, VERSION, Failure, system, web
-from .service import Service, first_start_since_boot
-from .store import Store
+# No more than this. The commands that lift a block should work even if the rest is broken.
+from . import HOME, RUN, VERSION, Failure, system
 
 USAGE = '''用法：
   qforpi passwd            设置新的管理密码
   qforpi passwd --random   生成一个随机密码
   qforpi status            查看运行状态
+  qforpi direct            关闭代理，让设备直连上网（管理页打不开时用）
   qforpi version           查看版本
 '''
 
@@ -29,7 +29,10 @@ def options():
 
 
 def serve():
+    from . import web
     from .api import Api
+    from .service import Service, first_start_since_boot
+    from .store import Store
     os.umask(0o077)
     port, dev = options()
     store = Store()
@@ -46,6 +49,7 @@ def serve():
 
 
 def passwd(args):
+    from . import web
     if '--random' in args:
         password = web.new_password()
         web.Auth().set(password)
@@ -68,7 +72,7 @@ def main():
     if command == 'version':
         print(VERSION)
         return
-    if command not in ('serve', 'cleanup', 'passwd', 'status', 'selftest'):
+    if command not in ('serve', 'cleanup', 'passwd', 'status', 'direct', 'selftest'):
         sys.exit(USAGE)
     if os.geteuid():
         sys.exit('请用 sudo 运行')
@@ -85,6 +89,10 @@ def main():
             system.after_service(os.environ.get('SERVICE_RESULT', ''))
     elif command == 'passwd':
         passwd(args)
+    elif command == 'direct':
+        from . import direct
+        os.makedirs(RUN, exist_ok=True)
+        sys.exit(direct.lift(*options()))
     else:
         running = system.run('systemctl', 'is-active', 'qforpi.service')[0]
         net, port = system.find_net(options()[1])[0], options()[0]

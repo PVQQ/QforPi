@@ -27,7 +27,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -W error -m compileall -q qforpi tests
       - run: python -m unittest discover -s tests
-      - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh
+      - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh systemd/cleanup.sh
 
   network:
     name: Network tests (${{ matrix.system }})

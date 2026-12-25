@@ -135,7 +135,7 @@ class World:
         # What systemd would say
         os.makedirs(f + '/bin')
         with open(f + '/bin/systemctl', 'w') as s:
-            s.write('#!/bin/sh\ncase "$1" in\nlist-jobs) cat %s/job 2>/dev/null;;\nshow) echo running;;\nesac\n' % f)
+            s.write('#!/bin/sh\ncase "$1" in\nlist-jobs) cat %s/job 2>/dev/null;;\nshow) echo running;;\nstart) exit 1;;\nesac\n' % f)
         os.chmod(f + '/bin/systemctl', 0o755)
         self.env['PATH'] = f + '/bin:' + self.env['PATH']
         lab.spawn('pi', sys.executable, '-m', 'qforpi', 'passwd', env=self.env, stdin=os.popen('echo "test password"')).wait()
@@ -400,7 +400,8 @@ def test_strict(w):
     lab.ns('other', 'ip route replace default via ' + lab.PI)
     all_ways = "web('%s', timeout=2), udp('%s', timeout=1), lookup('www.example.com', timeout=1), lookup('www.example.com', server='8.8.8.8', timeout=1)" % (lab.SITE, lab.SITE)
     far, near, nothing = "web('%s')" % lab.SITE, "web('%s')" % lab.MAINLAND, '^failed.* failed.* failed.* failed'
-    w.use('vless reality vision', strict=True)
+    w.use('vless reality vision', strict=True)      # as a page of 0.3.1 says it
+    expect('a choice of an older version', p.ok('state')['options']['strict'], 'block')
     p.ok('device', mac=second, name='TV', mode='direct')
     expect('works as usual', (c(far), c(near), c(far, 'other')), "'%s \\S+', '%s \\S+', '%s " % (lab.NODE, lab.ROUTER_WAN, lab.ROUTER_WAN))
     if w.ipv6:
@@ -438,14 +439,14 @@ def test_strict(w):
     if w.ipv6:
         w.until_told()
         expect('nor IPv6', (c("web('%s', timeout=2)" % lab.SITE6), 'pref high' in lab.ns('client', 'ip -6 route show default')), "'failed.*True")
-    p.ok('apply', options=p.options(strict=False))
+    p.ok('apply', options=p.options(strict=''))
     end = time.time() + 90
     while p.ok('state')['status'] in ('starting', 'waiting') and time.time() < end:
         time.sleep(1)
     expect('without strict mode it goes out', (p.ok('state')['blocked'], c(far)), "False, '%s " % lab.ROUTER_WAN)
     busy.kill()
     busy.wait()
-    p.apply('start', strict=True)
+    p.apply('start', strict='block')
     expect('and it works again', c(far), '^' + lab.NODE)
     h = p.ok('health')
     expect('the page tells what went wrong', {(e['where'], e['what']) for e in h['errors']} <= {('proxy', 'core'), ('proxy', 'timeout'), ('proxy', 'xrayEnded')} and len(h['errors']) > 0, True)
@@ -516,17 +517,76 @@ while True:
     expect('nor without a network', w.direct(before), [])
     busy.kill()
 
-    # The block after a crash ends by itself, in case that nobody is left who could end it.
-    w.crash()
-    with open(w.folder + '/run/strict') as f, open(w.folder + '/short', 'w') as short:
-        short.write(f.read().replace('300s', '3s'))
-    lab.ns('pi', 'nft -f %s/short' % w.folder)
+    # The block after a crash ends by itself, however many times systemd tries again.
+    w.crash(clean_up=False)
+    with open(w.folder + '/run/strict') as f:
+        text = f.read()
+    with open(w.folder + '/run/strict', 'w') as f:
+        f.write(text.replace('300s', '7s'))
+    start = time.time()
+    w.clean_up('exit-code')
     now = c("web('%s', timeout=1)" % lab.SITE)
-    time.sleep(4)
-    expect('the block ends by itself', (now, c(far)), "'failed.*'" + lab.ROUTER_WAN)
+    expect('it is blocked first', (now, time.time() - start < 7), "'failed.*True")
+    while time.time() - start < 7.5:
+        w.clean_up('exit-code')
+    expect('the block ends by itself', c(far), '^' + lab.ROUTER_WAN)
     w.start_qforpi()
     p = w.panel = w.wait_panel()
     p.wait()
+    # Never direct: the same without an end, but a command on the Pi lifts it.
+    p.apply(strict='always')
+    time.sleep(1)
+    w.crash()
+    held = lab.ns('pi', 'nft list table inet qforpi')
+    expect('or never', ('chain hold' in held, 'timeout' in held, c("web('%s', timeout=1)" % lab.SITE)), "True, False, 'failed")
+    lab.spawn('pi', sys.executable, '-m', 'qforpi', 'direct', env=w.env).wait()
+    expect('until somebody lifts it', c(far), '^' + lab.ROUTER_WAN)
+    w.clean_up('exit-code')
+    expect('which another crash does not undo', c(far), '^' + lab.ROUTER_WAN)
+    # After a boot with a service that does not start, the Pi is not even a gateway.
+    lab.ns('pi', 'nft flush ruleset')
+    lab.ns('pi', 'sysctl -qw net.ipv4.ip_forward=0')
+    offline = c("web('%s', timeout=1)" % lab.SITE)
+    lab.spawn('pi', sys.executable, '-m', 'qforpi', 'direct', env=w.env).wait()
+    expect('the command makes it one', (offline, c(far)), "'failed.*'" + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    time.sleep(2)
+    expect('the proxy stays off', (p.ok('state')['enabled'], c(far)), "False, '" + lab.ROUTER_WAN)
+    p.apply('start')
+    expect('until it is turned on again', c(far), '^' + lab.NODE)
+    # The program itself is broken. Then a script does the least.
+    broken = w.folder + '/broken'
+    os.makedirs(broken + '/systemd')
+    os.makedirs(broken + '/qforpi')
+    shutil.copy(os.path.dirname(HERE) + '/systemd/cleanup.sh', broken + '/systemd/')
+    with open(broken + '/qforpi/__main__.py', 'w') as f:
+        f.write('nonsense(')
+    env = {**w.env, 'SERVICE_RESULT': 'exit-code', 'PYTHONPATH': ''}
+    w.crash(clean_up=False)
+    lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
+    now = c("web('%s', timeout=1)" % lab.SITE)
+    w.plan('stop')
+    lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
+    w.plan('')
+    expect('stopped with a broken program', c(far), '^' + lab.ROUTER_WAN)
+    lab.ns('pi', 'nft -f %s/run/strict' % w.folder)
+    open(w.folder + '/run/hold', 'w').close()
+    w.plan('stop')
+    lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
+    w.plan('')
+    os.unlink(w.folder + '/run/hold')
+    expect('but not for an upgrade', c("web('%s', timeout=1)" % lab.SITE), '^failed')
+    os.unlink(w.folder + '/run/strict')
+    lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
+    expect('with a broken program, too', (now, c(far)), "'failed.*'" + lab.ROUTER_WAN)
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.wait()
+    if w.ipv6:
+        w.until_told()
+        time.sleep(12)
+        expect('IPv6 holds longer, too', max(map(int, re.findall(r'expires (\d+)sec', lab.ns('client', 'ip -6 route show default')))) > 8000, True)
     # systemctl stop
     w.stop('stop')
     expect('stopped on purpose', c(far), '^' + lab.ROUTER_WAN)
@@ -1115,6 +1175,33 @@ R""" % own, False):
     p.wait()
     expect('and works after it', c("web('%s')" % lab.SITE6), '^%s ' % lab.NODE6)
     expect('the device is still known', p.ok('state')['devices'][0]['ip'], lab.CLIENT)
+    # The Pi gets another address, as after a new prefix from the provider.
+    def announcements(seconds):
+        """The addresses for DNS in what the client hears from the Pi"""
+        out, end = [], time.time() + seconds
+        with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x86DD)) as s:
+            s.bind(('eth0', 0x86DD))
+            s.settimeout(0.5)
+            while time.time() < end:
+                with contextlib.suppress(OSError):
+                    data = s.recv(2000)
+                    if data[6:12].hex(':') == own_mac and data[20] == 58 and data[54] == 134:
+                        at, found = 70, {}
+                        while at < len(data):
+                            if data[at] == 25:
+                                found[socket.inet_ntop(socket.AF_INET6, data[at + 8:at + 24])] = int.from_bytes(data[at + 4:at + 8], 'big')
+                            at += data[at + 1] * 8
+                        out.append((int.from_bytes(data[60:62], 'big'), found))
+        return out
+    own_mac = lab.ns('pi', 'cat /sys/class/net/eth0/address').strip()
+    before = next(iter(in_space('client', lambda: announcements(62))[-1][1]))
+    lab.ns('pi', 'sysctl -qw net.ipv6.conf.eth0.autoconf=0')
+    lab.ns('pi', 'ip -6 addr flush dev eth0 scope global')
+    time.sleep(2)
+    lab.ns('pi', 'ip -6 addr add %s77/64 dev eth0' % lab.LAN6)
+    heard = in_space('client', lambda: announcements(25))
+    expect('the old address for DNS is taken back', (len(heard) > 1, all(x[0] == 900 and x[1] == {lab.LAN6 + '77': 900, before: 0} for x in heard[-2:])), (True, True))
+    expect('and all goes on', c("web('%s'), lookup('www.example.com', server='%s77')" % (lab.SITE6, lab.LAN6)), '^%s \\S+ %s$' % (lab.NODE6, lab.SITE))
     p.apply(ipv6='block')
     expect('blocked', c("web('%s'), web('%s'), lookup('www.baidu.com', 28), web('%s')" % (lab.SITE6, lab.MAINLAND6, lab.SITE)), '^refused refused none 0 ' + lab.NODE)
     p.apply(ipv6='proxy')

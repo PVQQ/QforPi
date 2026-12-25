@@ -82,6 +82,7 @@ class Service:
         self.failed = False
         self.shut = False       # forwarding is off, the last resort of strict mode
         self.met = 0            # when it first had a network
+        self.last6 = 0          # when the network last had IPv6
         self.looking6 = False   # a thread asks whether the node has IPv6
         self.found = None       # the network at the last look
         self.marked = None      # what strict_file has written
@@ -142,6 +143,7 @@ class Service:
 
     def run(self):
         state = self.store.read()
+        self.set_status('starting' if state.enabled and state.node else 'off')
         if not state.enabled or not state.node:
             # What a service that was killed has left behind.
             system.clean_up()
@@ -192,7 +194,12 @@ class Service:
             self.set_status('starting')
 
     def strict(self, state):
-        return state.enabled and bool(state.node) and state.settings['strict']
+        return state.enabled and bool(state.node) and bool(state.settings['strict'])
+
+    def announce(self, net, state, never, now):
+        """Have the devices send their IPv6 here."""
+        lifetime = ra.LONG if state.settings['strict'] == 'always' else ra.LIFETIME
+        self.advertiser.update(net, {mac for mac, _ in self.clients} - never, now, lifetime)
 
     def halt(self, hold=False):
         """Stop the proxy and leave a plain gateway, or with hold one that lets nothing out.
@@ -253,13 +260,14 @@ class Service:
 
     def strict_file(self, net, state):
         """What applies if this service dies, for the one that cleans up after it."""
-        want = self.holding(net, state, True) if self.strict(state) else ()
+        limit = 0 if state.settings['strict'] == 'always' else 300
+        want = (*self.holding(net, state, True), limit) if self.strict(state) else ()
         if want == self.marked:
             return
         try:
             if want:
                 with open(system.STRICT + '.new', 'w', encoding='utf8') as f:
-                    f.write(system.whole('qforpi', rules.hold(net, *want[1:], limit=300)))
+                    f.write(system.whole('qforpi', rules.hold(net, *want[1:])))
                 os.replace(system.STRICT + '.new', system.STRICT)
             else:
                 with contextlib.suppress(FileNotFoundError):
@@ -335,7 +343,7 @@ class Service:
             if now < self.retry or self.closing.is_set():
                 if self.failed and self.held is not None and self.addressing(state, net):
                     # Or else IPv6 would go around the Pi.
-                    self.advertiser.update(net, {mac for mac, _ in self.clients} - devices.chosen(state.devices, 'direct'), now)
+                    self.announce(net, state, devices.chosen(state.devices, 'direct'), now)
                 return
             self.journal.event('launch', self.reason(want))
             self.launch(state, node, net, want)
@@ -527,8 +535,10 @@ class Service:
             self.seen_state, self.seen_live = state, self.live
         self.write_rules(net, self.names.servers(state, self.live, self.hosts), always, never)
         if self.six and self.addressing(state, net):
-            self.advertiser.update(net, {mac for mac, _ in self.clients} - never, now)
-        elif self.advertiser.net and not (self.six and self.strict(state)):
+            self.announce(net, state, never, now)
+            self.last6 = now
+        elif self.advertiser.net and not (self.six and (self.strict(state) or now - self.last6 < 15)):
+            # Not at once, because with a new prefix there is no address for a moment.
             self.advertiser.stop()
 
     def sends_ipv6(self):

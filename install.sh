@@ -88,7 +88,7 @@ trap 'exit 1' HUP INT TERM
 restore() {
     if [ -n "$had" ]; then warn "正在换回原来的版本，请稍等"; fi
     # 平时先恢复直连。严格模式下继续等，直到原来的版本启动。
-    if [ -s /run/qforpi/strict ]; then touch /run/qforpi/hold; else rm -f /run/qforpi/hold; fi
+    if [ -n "$had" ] && [ -s /run/qforpi/strict ]; then touch /run/qforpi/hold; else rm -f /run/qforpi/hold; fi
     systemctl stop qforpi.service >/dev/null 2>&1
     # 这个密码还没有显示过。
     if [ -n "$fresh" ]; then rm -f "$CONF/auth.json"; fi
@@ -107,6 +107,7 @@ restore() {
     else
         # 第一次安装没有成功，不留下半成品。
         systemctl disable qforpi.service >/dev/null 2>&1
+        nft delete table inet qforpi 2>/dev/null
         rm -rf "$DIR" /etc/systemd/system/qforpi.service /usr/local/bin/qforpi
         systemctl daemon-reload
     fi
@@ -119,6 +120,8 @@ uninstall() {
     if grep -q '"dhcp": {"on": true' "$CONF/state.json" 2>/dev/null; then dhcp=1; fi
     systemctl disable --now qforpi.service >/dev/null 2>&1 || true
     if [ -d "$DIR/qforpi" ]; then (cd "$DIR" && python3 -B -m qforpi cleanup --all) || true; fi
+    # 程序坏了的时候，上面那步做不了。断网的规则不能留下。
+    for table in qforpi qforpi_base; do nft delete table inet "$table" 2>/dev/null || true; done
     rm -f /etc/systemd/system/qforpi.service /usr/local/bin/qforpi
     systemctl daemon-reload
     rm -rf "$DIR" /run/qforpi /var/lib/qforpi
@@ -333,7 +336,18 @@ if [ -n "$iface" ]; then set_option IFACE "$iface"; fi
 
 cat >/usr/local/bin/qforpi <<'C'
 #!/bin/sh
-cd /opt/qforpi && exec python3 -B -m qforpi "$@"
+cd /opt/qforpi || exit
+[ "$1" = direct ] || exec python3 -B -m qforpi "$@"
+python3 -B -m qforpi direct 2>/dev/null
+code=$?
+case $code in 0|3) exit $code;; esac
+# 程序坏了，也要能解除断网。
+if [ "$(id -u)" != 0 ]; then echo '请用 sudo 运行' >&2; exit 1; fi
+systemctl stop qforpi.service
+rm -f /run/qforpi/strict
+nft delete table inet qforpi 2>/dev/null
+echo 1 >/proc/sys/net/ipv4/ip_forward
+echo '断网已经解除，但是 QforPi 的程序坏了。请重新运行一遍安装命令。'
 C
 chmod 755 /usr/local/bin/qforpi
 cp "$DIR/systemd/qforpi.service" /etc/systemd/system/qforpi.service

@@ -222,7 +222,8 @@ function lock(value) {
   show('exceptions', el('mode').value !== 'custom');
   if (el('mode').value === 'custom') el('custom').open = true;
   show('localRow', el('mode').value !== 'global');
-  show('failoverHint', el('failover').checked); show('strictHint', el('strict').checked);
+  show('failoverHint', el('failover').checked);
+  text('strictHint', t({ block: 'strictBlockHint', always: 'strictAlwaysHint' }[el('strict').value] || 'strictOffHint'));
   show('keepDNSRow', state.ownDNS || state.options.keepDNS); show('keepDNSHint', state.ownDNS || state.options.keepDNS);
   const timed = el('nodesEvery').value > 0 || el('geoEvery').value > 0;
   show('hourRow', timed); show('autoHint', timed);

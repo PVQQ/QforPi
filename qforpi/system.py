@@ -323,7 +323,9 @@ def after_service(result):
     has called this by hand."""
     held = read(STRICT) if result else ''
     keep = staying(bool(held))
-    if held and keep and (nft(held) or shutting_down()):
+    # A block with an end counts from the first crash, however many follow.
+    counting = run('nft', 'list', 'set', 'inet', 'qforpi', 'holding')[0]
+    if held and keep and (not counting and nft(held) or shutting_down()):
         # Other services may clear the firewall while the Pi shuts down.
         stop_forwarding()
     clean_up(keep=keep)
