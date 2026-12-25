@@ -1,5 +1,7 @@
 """Everything that needs no network. Run with: python3 -m unittest discover -s tests"""
 import base64
+import contextlib
+import io
 import ipaddress
 import json
 import os
@@ -12,7 +14,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, core, devices, dhcp, geo, health, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, core, devices, dhcp, geo, health, journal, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -588,6 +590,37 @@ class Backup(unittest.TestCase):
 
 
 class Faults(unittest.TestCase):
+    def test_journal(self):
+        j, out, clock = journal.Journal(), io.StringIO(), [0.0]
+        self.addCleanup(setattr, journal.time, 'monotonic', journal.time.monotonic)
+        journal.time.monotonic = lambda: clock[0]
+        with contextlib.redirect_stderr(out):
+            for _ in range(500):
+                j.error('ipv6', OSError(100, 'x'))
+            j.error('traffic', Failure('disk', '/secret/path'))
+            try:
+                {}['secret']
+            except KeyError as e:
+                j.error('service', e)
+        self.assertEqual([(e['where'], e['what'], e['count']) for e in j.list()][1:], [('traffic', 'disk', 1), ('ipv6', 'ENETDOWN', 500)])
+        self.assertEqual(j.list()[0]['what'], 'KeyError')
+        self.assertEqual(out.getvalue().count('\n'), 3)
+        self.assertNotIn('secret', out.getvalue())
+        with contextlib.redirect_stderr(out):
+            for i in range(500):
+                j.error('x%d' % i, 'y')
+            clock[0] += 3601
+            j.error('ipv6', OSError(100, 'x'))
+        self.assertEqual((len(j.list()), out.getvalue().count('\n')), (journal.KINDS, journal.MOST + 1))
+        j.clear()
+        self.assertEqual(j.list(), [])
+
+    def test_place_of_a_mistake(self):
+        try:
+            geo.network('x')
+        except ValueError as e:
+            self.assertRegex(journal.describe(e), r'^ValueError at geo.py:\d+$')
+
     def test_health(self):
         self.addCleanup(setattr, health, 'throttled', health.throttled)
         self.addCleanup(setattr, health, 'seen', 0)
