@@ -165,7 +165,8 @@ class Traffic:
     def usage(self):
         """{MAC: [down, up] each for now, today and the last 30 days}"""
         with self.lock:
-            out, oldest, newest = {}, day(DAYS - 1), day(-1)
+            # A clock that was wrong for a while can have left days from the future.
+            out, oldest, newest = {}, day(DAYS - 1), day()
             today, stale = self.days.get(day(), {}), time.monotonic() - self.when > 40
             for d, macs in self.days.items():
                 for mac, pair in macs.items() if oldest <= d <= newest else ():

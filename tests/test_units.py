@@ -511,6 +511,9 @@ class Devices(unittest.TestCase):
         t.table = 5
         t.days = {devices.day(ago): {PHONE: [1, 1]} for ago in (400, 60, 30, 29, 1, 0, -300)}
         self.assertEqual(t.usage()[PHONE]['days'][0], 3)        # the last of them is in the future
+        t.days[devices.day(-1)] = {PHONE: [500, 500]}           # and so is tomorrow
+        self.assertEqual(t.usage()[PHONE]['days'], [3, 3])
+        del t.days[devices.day(-1)]
         self.assertEqual(look(t, {PHONE: 100}, {})[PHONE]['days'], [3, 103])
         # What passes before the clock is right belongs to the day on which it is.
         self.assertEqual(look(t, {PHONE: 150}, {}, dated=False)[PHONE]['days'], [3, 103])
