@@ -1,4 +1,5 @@
 """The network of the Pi: addresses, kernel settings, routes and the tables of nftables."""
+import contextlib
 import ipaddress
 import json
 import os
@@ -7,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import RUN, config
+from . import RUN, config, netlink
 from .rules import MARK
 
 TABLE = 19534
@@ -200,30 +201,36 @@ def replace(name, body):
     return nft('table inet %s {}\ndelete table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body))
 
 
+# What the sets of the base table hold, in the letters of netlink.read_key.
+SETS = {'seen': 'm4', 'seen6': 'm', 'up': 'm', 'down4': '4', 'down6': '6', 'in4': '4p4p', 'in6': '6p6p'}
+
+
 def learned(name):
     """What the base table has put in one of its sets: {element: bytes}."""
-    found = {}
-    for item in (query('nft', '-j', 'list', 'set', 'inet', 'qforpi_base', name) or {}).get('nftables', []):
-        for e in item.get('set', {}).get('elem', []):
-            e = e.get('elem', e) if isinstance(e, dict) else {'val': e}
-            val = e.get('val')
-            key = tuple(val['concat']) if isinstance(val, dict) and val.get('concat') else val
-            if isinstance(key, (str, tuple)):
-                found[key] = (e.get('counter') or {}).get('bytes', 0)
-    return found
+    try:
+        return netlink.elements('qforpi_base', name, SETS[name])
+    except FileNotFoundError:       # no such table, or one of an older version
+        return {}
+
+
+def tables():
+    return netlink.tables()
+
+
+def base_table():
+    """The number of the base table, which another one never has, or nothing."""
+    return tables().get('qforpi_base')
 
 
 def renew(body):
     """Replace the base table, but keep the connections that were opened from outside."""
     # nft 0.9.8 cannot flush a table and fill it again in one go, so the sets are copied.
-    keep = ''.join('add element inet qforpi_base %s { %s }\n' % (name, ', '.join(' . '.join(map(str, e)) for e in found))
-                   for name in ('in4', 'in6') for found in [learned(name)] if found)
+    keep = ''
+    for name in ('in4', 'in6'):
+        with contextlib.suppress(OSError):
+            found = learned(name)
+            keep += 'add element inet qforpi_base %s { %s }\n' % (name, ', '.join(' . '.join(map(str, e)) for e in found)) if found else ''
     return nft('table inet qforpi_base {}\ndelete table inet qforpi_base\ntable inet qforpi_base {\n%s\n}\n%s' % (body, keep)) and replace('qforpi_base', body)
-
-
-def tables():
-    ok, out = run('nft', 'list', 'tables')
-    return {line.split()[-1] for line in out.splitlines() if line.startswith('table inet ')} if ok else set()
 
 
 def drop_table(name):
@@ -276,7 +283,10 @@ def devices():
 
 def neighbours(net):
     """Which MAC address each address on the network belongs to."""
-    return {n['dst']: n['lladdr'] for n in query('ip', '-j', 'neigh', 'show', 'dev', net.dev) if n.get('lladdr') and n.get('dst')}
+    try:
+        return netlink.neighbours(net.dev)
+    except OSError:
+        return {}
 
 
 def make_way(net, port, on=True, dhcp=False):

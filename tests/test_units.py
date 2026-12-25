@@ -5,6 +5,7 @@ import io
 import ipaddress
 import json
 import os
+import struct
 import sys
 import tempfile
 import time
@@ -14,7 +15,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, core, devices, dhcp, geo, health, journal, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, core, devices, dhcp, geo, health, journal, netlink, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -620,6 +621,23 @@ class Faults(unittest.TestCase):
             geo.network('x')
         except ValueError as e:
             self.assertRegex(journal.describe(e), r'^ValueError at geo.py:\d+$')
+
+    def test_netlink(self):
+        packed = struct.pack('=HH', 9, 1) + b'seen\0' + bytes(3) + struct.pack('=HH', 12, 0x8002) + bytes(range(8))
+        self.assertEqual(list(netlink.attributes(packed)), [(1, b'seen\0'), (2, bytes(range(8)))])
+        self.assertEqual(netlink.text(1, 'seen'), packed[:12])
+        self.assertEqual(netlink.read_key(bytes.fromhex('a483e7000001') + bytes(2) + bytes([192, 168, 1, 20]), 'm4'), (PHONE, '192.168.1.20'))
+        self.assertEqual(netlink.read_key(bytes([1, 2, 3, 4]) + b'\x01\xbb\0\0', '4p'), ('1.2.3.4', 443))
+        self.assertEqual(netlink.read_key(ipaddress.ip_address('2001:db8::9').packed, '6'), '2001:db8::9')
+        # The router gives an IPv6 address more time every now and then. That is no news.
+        w = netlink.Watch.__new__(netlink.Watch)
+        w.addresses = {}
+
+        def news(kind, flags, address=bytes(16)):
+            body = bytes([10, 64, flags, 0]) + struct.pack('=I', 2) + struct.pack('=HH', 20, 1) + address + struct.pack('=HHI', 8, 8, flags)
+            return not w.repeated(struct.pack('=IHHII', 16 + len(body), kind, 0, 0, 0) + body)
+        self.assertEqual([news(20, 0), news(20, 0), news(20, 32), news(20, 32), news(20, 0, bytes([1] * 16)), news(21, 0), news(20, 32), news(24, 0), news(24, 0)],
+                         [True, False, True, False, True, True, True, True, True])
 
     def test_health(self):
         self.addCleanup(setattr, health, 'throttled', health.throttled)
