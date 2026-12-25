@@ -10,22 +10,12 @@ import os
 import threading
 import time
 
-from . import DATA, RULES, RUN, Failure, config, core, devices, dhcp, fetch, geo, nodes, ra, system
+from . import DATA, RULES, RUN, Failure, config, core, devices, dhcp, fetch, nodes, ra, rules, system
+from .failover import Failover
+from .names import Names
 
 TICK = 5
 LONG_AGO = -1000
-# A node counts as down after three failed tests in a row. The node in use gets more
-# time than one that is only being considered.
-TRIES, PATIENCE = 3, 10
-# The chosen node comes back after it has passed this many tests in a row. The number
-# doubles each time it fails again, so an unstable node does not move the traffic back
-# and forth.
-STEADY, MAX_STEADY = 6, 120
-# Subscriptions often carry nodes that only show a text, and give them the address of
-# something well known. That must not take a resolver or a site off the proxy.
-RESOLVERS = set('1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.222.222 208.67.220.220 '
-                '223.5.5.5 223.6.6.6 119.29.29.29 114.114.114.114'.split())
-ABROAD = set('geolocation-!cn gfw proxy google youtube github cloudflare telegram twitter netflix openai microsoft apple'.split())
 
 
 def slot(state):
@@ -55,11 +45,11 @@ class Service:
         self.have = self.base = self.rules = None
         self.dns, self.six, self.node6 = '', '', False
         self.always = frozenset()
-        self.standby, self.steady, self.failures = None, 0, 0
+        self.failover = Failover(self)
+        self.names = Names()
         self.clients = []
         self.own_dns = False
         self.events = collections.deque(maxlen=40)
-        self.found = {}         # server name: (addresses, when)
         self.crashes = collections.deque(maxlen=4)
         # In the clock that starts with the Pi. LONG_AGO makes something due at once.
         self.retry = self.resolved = 0
@@ -99,13 +89,13 @@ class Service:
     def changed(self, forget_standby=False):
         """The saved state is new. Look at it now."""
         if forget_standby:
-            self.standby, self.steady, self.failures = None, 0, 0
+            self.failover.reset()
         self.asked += 1
         self.retry, self.failed = 0, False
         self.crashes.clear()
         state = self.store.read()
         if state.enabled and state.node and (not self.active or self.net and self.have and
-                                             self.fingerprint(state, self.wanted_node(state), self.net) != self.have):
+                                             self.fingerprint(state, self.failover.wanted(state), self.net) != self.have):
             # The page should not show the old state until the loop gets to it.
             self.set_status('starting')
         self.wake.set()
@@ -123,7 +113,7 @@ class Service:
         if not state.enabled or not state.node:
             # What a service that was killed has left behind.
             system.clean_up()
-        threading.Thread(target=self.watch_nodes, daemon=True).start()
+        threading.Thread(target=self.failover.watch, daemon=True).start()
         threading.Thread(target=self.watch_updates, daemon=True).start()
         while not self.closing.is_set():
             self.wake.clear()
@@ -171,7 +161,7 @@ class Service:
             self.advertiser.stop()
         elif self.net and (self.core or self.holding):
             # The next version starts in a moment. IPv6 has to keep coming here until then.
-            system.replace('qforpi', system.hold_rules(self.net, devices.chosen(self.store.read().devices, 'direct')))
+            system.replace('qforpi', rules.hold(self.net, devices.chosen(self.store.read().devices, 'direct')))
         if self.rules is not None or self.core or self.holding:
             system.clean_up(leaving=leaving)
         self.rules = self.have = self.live = None
@@ -185,7 +175,7 @@ class Service:
         asked, now, state = self.asked, time.monotonic(), self.store.read()
         net, why = system.find_net(self.dev)
         if net and state.enabled and state.node and not self.core and not self.failed and not self.holding:
-            self.holding = not system.replace('qforpi', system.hold_rules(net, devices.chosen(state.devices, 'direct')))
+            self.holding = not system.replace('qforpi', rules.hold(net, devices.chosen(state.devices, 'direct')))
         if net:
             self.net = net
             self.be_gateway(net, now, state)
@@ -195,7 +185,7 @@ class Service:
         if not state.enabled or not state.node:
             if self.have or self.status != 'off':
                 self.halt()
-                self.standby = None
+                self.failover.standby = None
                 self.set_status('off')
             return
         if not net:
@@ -207,7 +197,7 @@ class Service:
         if not self.core and not clock_ready():
             self.set_status('waiting')
             return
-        node = self.wanted_node(state)
+        node = self.failover.wanted(state)
         want = self.fingerprint(state, node, net)
         if self.core and not self.core.alive:
             error = self.core.error()
@@ -224,20 +214,13 @@ class Service:
         if asked == self.asked:
             self.set_status('running')
 
-    def wanted_node(self, state):
-        """The chosen node, or the one that stands in for it."""
-        b = self.standby
-        if b and state.settings['failover'] and b['for'] == state.node['id']:
-            return b['node']
-        return state.node
-
     def fingerprint(self, state, node, net):
         """Everything that needs a new start of Xray when it changes."""
         settings = {k: v for k, v in state.settings.items() if k not in config.PASSIVE}
         plain = {k: v for k, v in node.items() if k not in ('name', 'id')}
         pin = state.pins.get(nodes.server_key(node)) if node.get('insecure') else ''
-        rules = system.read(rules_dir(state) + '/geo.json')
-        return json.dumps([settings, plain, pin, state.geo, rules, net.key(), self.addressing(state, net)], sort_keys=True)
+        files = system.read(rules_dir(state) + '/geo.json')
+        return json.dumps([settings, plain, pin, state.geo, files, net.key(), self.addressing(state, net)], sort_keys=True)
 
     def addressing(self, state, net):
         """What to do with IPv6: nothing where the network has none."""
@@ -269,7 +252,7 @@ class Service:
             known = self.devices(net) or self.within(net, self.clients)
             if self.base:
                 self.traffic.sample(net, self.clients, clock_ready(), 0.1)
-            error = system.renew(system.base_rules(net, dns))
+            error = system.renew(rules.base(net, dns))
             if error:
                 raise Failure('firewall', error.strip()[-300:])
             system.remember(known)
@@ -289,7 +272,7 @@ class Service:
         six = self.addressing(state, net)
         if six and not system.own_address(True):
             six = ''
-        names = self.server_names(state, node, read)
+        names = Names.of(state, node, read)
         start = lambda: self.start_core(state, node, net, s, six, names)
         start()
         self.dns = config.proxy_dns(s)
@@ -306,7 +289,7 @@ class Service:
         if not system.policy_routes(True):
             raise Failure('firewall', 'ip rule')
         self.rules, self.failed, self.holding = None, False, False
-        self.resolved, self.targets = time.monotonic(), self.servers(state, node, names)
+        self.resolved, self.targets = time.monotonic(), self.names.servers(state, node, names)
         self.write_rules(net, self.targets, self.always, never)
         system.widen(True)
         self.live, self.have = node, want
@@ -327,11 +310,14 @@ class Service:
         """Whether the server of the node has IPv6. It does not matter when nothing is proxied."""
         return self.dns == 'off' and not self.always or fetch.tcp_dns(self.core.dir + '/check6')
 
+    def ask_ipv6_again(self):
+        self.asked6 = LONG_AGO
+
     def write_rules(self, net, servers, always, never):
         self.six = {'proxy': 'proxy' if self.node6 else 'node'}.get(self.mode6, self.mode6)
         want = (net.key(), self.six, frozenset(servers), self.own_dns and self.settings['keepDNS'], always, never)
         if want != self.rules:
-            error = system.replace('qforpi', system.proxy_rules(net, self.settings, self.cn, servers, self.six, *want[3:]))
+            error = system.replace('qforpi', rules.proxy(net, self.settings, self.cn, servers, self.six, *want[3:]))
             if error:
                 raise Failure('tproxy' if 'tproxy' in error else 'firewall', error.strip()[-300:])
             self.rules = want
@@ -353,148 +339,12 @@ class Service:
         read = read_rules(state)
         if now - self.resolved >= 600:
             self.resolved = now
-            self.targets = self.servers(state, self.live, self.server_names(state, self.live, read))
+            self.targets = self.names.servers(state, self.live, Names.of(state, self.live, read))
         self.write_rules(net, self.targets, always, never)
         if self.six:
             self.advertiser.update(net, {mac for mac, _ in self.clients} - never, now)
         elif self.advertiser.told:
             self.advertiser.stop()
-
-    # Where the nodes are
-
-    def server_names(self, state, node, read):
-        """The names that lead to nodes. The one in use always belongs to them, because its
-        address must never be asked through itself."""
-        hosts = {n['host'] for n in state.all() + [node] if n.get('host') and not nodes.is_ip(n['host'])}
-        if not hosts:
-            return []
-        return sorted(hosts - (geo.listed(read('geosite.dat'), hosts, ABROAD) - {node.get('host')}))
-
-    def lookup(self, names, server):
-        """Find the addresses of all names at once, within a few seconds, where Xray will
-        look for them as well."""
-        now = time.monotonic()
-
-        def one(name):
-            found = fetch.lookup(name, server)
-            if found:
-                self.found[name] = (found[:16], now)
-
-        due = [n for n in names if now - self.found.get(n, ((), LONG_AGO))[1] >= 540]
-        threads = [threading.Thread(target=one, args=(n,), daemon=True) for n in due]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(max(0, now + 4 - time.monotonic()))
-
-    def servers(self, state, node, names):
-        """The (address, port) pairs that devices with a proxy of their own may reach directly."""
-        self.lookup(names, state.settings['local'])
-        skip = RESOLVERS | {state.settings['local'], state.settings['remote']}
-        out = set()
-        for n in state.all() + [node]:
-            host = n.get('host')
-            if not host:
-                continue
-            for ip in [host] if nodes.is_ip(host) else self.found.get(host, ((),))[0] if host in names else ():
-                a = ipaddress.ip_address(ip.partition('%')[0])
-                if a.is_global and str(a) not in skip:
-                    out.add((str(a), n['port']))
-        return out
-
-    # Failover
-
-    def reachable(self):
-        for i in range(TRIES):
-            if i:
-                self.closing.wait(3)
-            path = self.socket('check')
-            with contextlib.suppress(Failure):
-                if path:
-                    fetch.check(path, PATIENCE)
-                    return True
-        return False
-
-    def probe(self, items, state):
-        """Test nodes. The one in use goes through the running core if its server keeps a
-        single session per key, which a second core would take away."""
-        if len(items) == 1 and items[0]['id'] == self.live_id() and nodes.shares_connection(items[0]) and self.socket('check'):
-            try:
-                return [fetch.check(self.socket('check'), 6)[0]]
-            except Failure:
-                return [0]
-        return core.probe(items, state.pins, state.settings['local'])
-
-    def watch_nodes(self):
-        while not self.closing.wait(30):
-            state = self.store.read()
-            if state.settings['failover'] and self.status == 'running':
-                try:
-                    self.look_after(state, self.have)
-                except Failure:
-                    continue
-                except Exception:       # try again next time
-                    continue
-
-    def look_after(self, state, have):
-        chosen, standby = state.node, self.standby
-        # The page can change everything while the tests run.
-        same = lambda: self.have == have and self.standby is standby and self.store.read().node.get('id') == chosen['id']
-        if self.reachable():
-            if standby:
-                self.come_back(state, standby, same)
-            return
-        # The node in use comes first. If it passes now, or if nothing does, the uplink was
-        # the problem. Then the chosen node, then all others in the order of the page.
-        order, seen = [self.live or chosen], set()
-        order += [chosen] if standby else []
-        order += state.all()
-        order = [n for n in order if not (n['id'] in seen or seen.add(n['id']))]
-        for i in range(0, len(order), 8):
-            if not same():
-                return
-            batch = order[i:i + 8]
-            for n, ms in zip(batch, self.probe(batch, state)):
-                if not ms:
-                    continue
-                if not same():
-                    return
-                if n is order[0]:
-                    if not self.reachable():
-                        # The node is fine, but the running core cannot reach it.
-                        self.have = None
-                        self.record('recover')
-                        self.wake.set()
-                    return
-                self.failures += not standby
-                self.steady = 0
-                self.standby = None if n['id'] == chosen['id'] else {'node': n, 'for': chosen['id']}
-                self.record('failover')
-                self.wake.set()
-                return
-
-    def come_back(self, state, standby, same):
-        ms = core.probe([state.node], state.pins, state.settings['local'])[0]
-        if not same():
-            return
-        self.steady = self.steady + 1 if ms else 0
-        if self.steady < min(STEADY << min(max(self.failures, 1) - 1, 8), MAX_STEADY):
-            return
-        c, net = self.core, self.net
-        want = self.fingerprint(state, state.node, net)
-        settings = {**state.settings, 'dnsTCP': self.settings['dnsTCP']}
-        # A switch keeps connections alive. A node that drops UDP DNS needs a new start, which
-        # finds that out.
-        if (c and c.switch(lambda turn: config.node_outbounds(state.node, settings, state.pins, self.mode6, turn)) and
-                (self.dns != 'udp' or fetch.udp_dns(('127.0.0.1', config.PROBE_DNS))) and same()):
-            self.live, self.have = state.node, want
-            self.asked6 = LONG_AGO
-        else:
-            # The core may be halfway. What it does has to match what the page shows.
-            self.have = None
-        self.standby, self.steady = None, 0
-        self.record('failback')
-        self.wake.set()
 
     # Updates that are due
 

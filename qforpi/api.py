@@ -240,7 +240,7 @@ class Api:
         n = state.find(request.get('id'))[0]
         if not n:
             raise Failure('invalidNode')
-        return {'ms': self.svc.probe([n], state)[0]}
+        return {'ms': self.svc.failover.probe([n], state)[0]}
 
     def do_saveNode(self, request):
         try:
@@ -400,7 +400,7 @@ class Api:
                  'devices=%d ipv6_told=%d' % (len(svc.clients), len(svc.advertiser.told)),
                  'device_rules=%d dhcp=%s leases=%d other_dhcp=%s' % (len(state.devices), svc.dhcp.running, len(svc.dhcp.leases), bool(svc.dhcp.other)),
                  'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % ','.join(sorted(system.tables())),
-                 'failover=%s standby_in_use=%s failures=%d' % (s['failover'], bool(svc.standby), svc.failures),
+                 'failover=%s standby_in_use=%s failures=%d' % (s['failover'], bool(svc.failover.standby), svc.failover.failures),
                  'fetch=%s nodes_every=%d geo_every=%d hour=%d' % (s['fetch'], s['nodesEvery'], s['geoEvery'], s['hour'])]
         lines += [line for line in system.read('/proc/meminfo').splitlines() if line.startswith(('MemTotal', 'MemAvailable'))]
         ok, out = system.run('vcgencmd', 'get_throttled')

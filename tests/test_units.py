@@ -12,7 +12,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, devices, dhcp, geo, nodes, ra, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, devices, dhcp, geo, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -430,7 +430,7 @@ class Devices(unittest.TestCase):
 
     def test_rules(self):
         s = config.DEFAULTS
-        plain, own = (system.proxy_rules(NET, s, ([(1 << 24, (1 << 24) + 255)], []), set(), 'proxy', False, a, n) for a, n in (((), ()), ({PHONE}, {TV})))
+        plain, own = (rules.proxy(NET, s, ([(1 << 24, (1 << 24) + 255)], []), set(), 'proxy', False, a, n) for a, n in (((), ()), ({PHONE}, {TV})))
         self.assertNotIn('ether saddr', plain)
         self.assertEqual(own.count('ether saddr { %s } return' % TV), 3)
         self.assertEqual(own.count('ether saddr != { %s } ip daddr @cn4 return' % PHONE), 2)
