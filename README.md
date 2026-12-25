@@ -4,6 +4,14 @@
 
 代理用的是官方的 [Xray-core](https://github.com/XTLS/Xray-core)，能连 VLESS（包括 REALITY）、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、SOCKS5 和 HTTP 节点。默认国内直连，国外走节点，也可以自己加规则，或者给某台设备单独指定。家里有 IPv6 的话会一起接管，不需要另外设置。
 
+管理页是这个样子，手机和电脑都能打开。图里的节点和设备都是示例。
+
+<p>
+  <img src="docs/images/general.png" width="32%" alt="常规页：运行状态、流量分流和自动切换">
+  <img src="docs/images/nodes.png" width="32%" alt="节点页：订阅里的节点和测试结果">
+  <img src="docs/images/devices.png" width="32%" alt="设备页：每台设备的网速、流量和规则">
+</p>
+
 ## 准备
 
 树莓派 3、4、5 都可以，Zero 2 W 也行，64 位的 x86 小主机同样能装。系统要 Raspberry Pi OS 11、Debian 11 或 Ubuntu 22.04 以上。
