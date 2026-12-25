@@ -4,8 +4,11 @@ import ipaddress
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 
 from . import RUN, config, netlink
@@ -33,6 +36,25 @@ def run(*args, stdin=None, timeout=20):
         return p.returncode == 0, p.stdout if p.returncode == 0 else p.stderr
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, str(e)
+
+
+def on_signals(actions):
+    """Call an action for each of these signals, in a thread of its own. A handler would run
+    in the middle of whatever the main thread is doing, and wait forever for a lock that
+    this very thread holds."""
+    here, there = socket.socketpair()
+    there.setblocking(False)
+    signal.set_wakeup_fd(there.fileno())
+    for number in actions:
+        signal.signal(number, lambda *_: None)
+
+    def listen():
+        while there:        # which also keeps it open
+            for number in here.recv(16):
+                if number in actions:
+                    actions[number]()
+
+    threading.Thread(target=listen, daemon=True).start()
 
 
 def query(*args):

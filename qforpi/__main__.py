@@ -40,9 +40,7 @@ def serve():
     service = Service(store, port, dev)
     server = web.Server(port, Api(service), web.Auth())
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    signal.signal(signal.SIGHUP, lambda *_: server.auth.load())
-    for number in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(number, lambda *_: service.close())
+    system.on_signals({signal.SIGHUP: server.auth.load, signal.SIGTERM: service.close, signal.SIGINT: service.close})
     service.run()
     server.shutdown()
 

@@ -737,6 +737,27 @@ while True:
     expect('works after that', c("web('%s')" % lab.SITE), '^' + lab.NODE)
 
 
+def test_stop(w):
+    """It has to end at once, whatever it is doing at that moment."""
+    p, slowest = w.panel, 0
+    w.use('vless reality vision')
+    w.client("web('%s')" % lab.SITE)
+    time.sleep(6)
+    mac = p.ok('state')['devices'][0]['mac']
+    for i in range(30):
+        p.post('action', {'action': 'device', 'mac': mac, 'name': str(i)}, space='pi')
+        start = time.time()
+        w.qforpi.terminate()
+        w.qforpi.wait(20)
+        slowest = max(slowest, time.time() - start)
+        w.start_qforpi()
+        p = w.panel = w.wait_panel()
+        if i % 3:
+            p.wait()
+    expect('it ends in time', slowest < 12, True)
+    print('     slowest stop %.1f s' % slowest)
+
+
 def test_no_udp_dns(w):
     s = w.use('vless reality vision')
     expect('falls back to DNS over TCP', (s['dns'], w.client("lookup('www.example.com')")), ('tcp-after-probe', lab.SITE))

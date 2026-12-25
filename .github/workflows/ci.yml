@@ -41,11 +41,11 @@ jobs:
             tests: ''
           # The nftables, iproute2 and Python of the oldest systems
           - system: debian:12
-            tests: split robust strict crowd surroundings panel devices dhcp ipv6
+            tests: split robust strict stop crowd surroundings panel devices dhcp ipv6
           - system: debian:11
-            tests: split robust strict crowd surroundings panel devices dhcp ipv6
+            tests: split robust strict stop crowd surroundings panel devices dhcp ipv6
           - system: ubuntu:22.04
-            tests: split robust strict crowd surroundings panel devices dhcp ipv6
+            tests: split robust strict stop crowd surroundings panel devices dhcp ipv6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

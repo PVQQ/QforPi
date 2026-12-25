@@ -5,6 +5,7 @@ import io
 import ipaddress
 import json
 import os
+import signal
 import socket
 import struct
 import sys
@@ -1101,6 +1102,22 @@ class Faults(unittest.TestCase):
         ends = rules.hold(NET, {TV}, limit=300)
         self.assertIn('elements = { tcp timeout 300s, udp timeout 300s }', ends)
         self.assertLess(ends.index('meta l4proto != @holding return'), ends.index('ether saddr'))
+
+    def test_signals_do_not_wait_for_themselves(self):
+        """The signal comes while the main thread holds the very lock that the action needs."""
+        lock, done, old = threading.Lock(), threading.Event(), signal.getsignal(signal.SIGUSR1)
+
+        def action():
+            with lock:
+                done.set()
+        system.on_signals({signal.SIGUSR1: action})
+        self.addCleanup(signal.signal, signal.SIGUSR1, old)
+        self.addCleanup(signal.set_wakeup_fd, -1)
+        with lock:
+            os.kill(os.getpid(), signal.SIGUSR1)
+            time.sleep(0.1)
+            self.assertFalse(done.is_set())
+        self.assertTrue(done.wait(5))
 
     def test_state_for_looking(self):
         st = store.Store()
