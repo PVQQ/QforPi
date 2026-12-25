@@ -697,6 +697,49 @@ class Faults(unittest.TestCase):
         except ValueError as e:
             self.assertRegex(journal.describe(e), r'^ValueError at geo.py:\d+$')
 
+    def test_announcements(self):
+        sent, broken, reports = [], set(), []
+
+        class Socket:
+            def __init__(self, *a): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def settimeout(self, s): pass
+            def bind(self, a):
+                if 'all' in broken:
+                    raise OSError(100, 'down')
+
+            def send(self, data):
+                mac = data[:6].hex(':')
+                if mac in broken:
+                    raise OSError(105, 'full')
+                sent.append((mac, int.from_bytes(data[60:62], 'big')))
+        self.addCleanup(setattr, ra, 'socket', ra.socket)
+        ra.socket = types.SimpleNamespace(socket=Socket, AF_PACKET=17, SOCK_RAW=3)
+        a = ra.Advertiser(reports.append)
+        broken.add(PHONE)
+        a.update(NET, {PHONE, TV}, 100)
+        # One failure is no reason to forget about the others.
+        self.assertEqual((sent, set(a.told), a.failed), ([(TV, 900)], {TV}, {PHONE: 1}))
+        a.update(NET, {PHONE, TV}, 105)
+        self.assertEqual((a.failed, len(reports)), ({PHONE: 2}, 2))
+        broken.clear()
+        a.update(NET, {PHONE, TV}, 110)
+        self.assertEqual((sent[1:], a.failed), ([(PHONE, 900), (TV, 900)], {}) if sent[1][0] == PHONE else ([(TV, 900), (PHONE, 900)], {}))
+        # Three times in a row, then every minute
+        del sent[:]
+        for now in range(115, 240, 5):
+            a.update(NET, {TV}, now)
+        self.assertEqual(sent, [(PHONE, 0), (TV, 900), (TV, 900)])
+        # Taking it back is repeated as well.
+        broken.add('all')
+        del sent[:]
+        a.update(NET, set(), 240)
+        self.assertEqual((sent, set(a.leaving)), ([], {TV}))
+        broken.clear()
+        a.update(NET, set(), 245)
+        self.assertEqual((sent, a.leaving), ([(TV, 0)], {}))
+
     def test_netlink(self):
         packed = struct.pack('=HH', 9, 1) + b'seen\0' + bytes(3) + struct.pack('=HH', 12, 0x8002) + bytes(range(8))
         self.assertEqual(list(netlink.attributes(packed)), [(1, b'seen\0'), (2, bytes(range(8)))])
@@ -713,6 +756,20 @@ class Faults(unittest.TestCase):
             return not w.repeated(struct.pack('=IHHII', 16 + len(body), kind, 0, 0, 0) + body)
         self.assertEqual([news(20, 0), news(20, 0), news(20, 32), news(20, 32), news(20, 0, bytes([1] * 16)), news(21, 0), news(20, 32), news(24, 0), news(24, 0)],
                          [True, False, True, False, True, True, True, True, True])
+
+    def test_ipv6_verdicts(self):
+        """An echo from an address that only the Pi has shows which way a device uses."""
+        near, far = '2001:db8:1:2:', '2001:db8:9:9:'
+        addresses = {near + ':a': PHONE, near + ':b': TV, near + ':c': ROUTER, far + ':d': PHONE, '192.168.1.20': PHONE}
+        answers = {NET.global6[0]: {near + ':a', near + ':b'}, config.OWN6: {near + ':a'}}
+        asked = []
+        for name, new in (('ping', lambda targets, source, dev, wait=1.0: asked.append(set(targets)) or answers[source] & (set(targets) or answers[source])),):
+            self.addCleanup(setattr, ra, name, getattr(ra, name))
+            setattr(ra, name, new)
+        self.addCleanup(setattr, system, 'neighbours', system.neighbours)
+        system.neighbours = lambda net: addresses
+        self.assertEqual(ra.check(NET, [PHONE, TV, ROUTER]), {PHONE: True, TV: False, ROUTER: None})
+        self.assertEqual((asked[0], asked[-1]), ({'ff02::1'}, {near + ':a', near + ':b', near + ':c'}))
 
     def test_health(self):
         self.addCleanup(setattr, health, 'throttled', health.throttled)

@@ -6,8 +6,12 @@ no other, gets an advertisement which names the Pi as the preferred router. The
 packet has the usual group address, but goes to the MAC address of that device alone
 (RFC 6085)."""
 import ipaddress
+import os
 import socket
 import struct
+import time
+
+from . import config, system
 
 LIFETIME = 900
 
@@ -37,42 +41,123 @@ def packet(target, mac, link6, lifetime, dns=''):
 
 
 class Advertiser:
-    def __init__(self):
-        self.told = {}      # MAC: when it was last told
+    def __init__(self, failed=lambda e: None):
+        self.report = failed
+        self.told = {}      # MAC: (when it was last told, how often)
+        self.failed = {}    # MAC: how often in a row that has failed
+        self.leaving = {}   # MAC: until when it may still take the Pi for its router
         self.net = None
         self.dns = ''
 
     def send(self, targets, lifetime, dns=''):
+        """Return the devices that the packet has left for. One that fails does not keep
+        the others from getting theirs."""
+        done = set()
         if not targets or not self.net:
-            return
+            return done
         try:
             with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as s:
+                s.settimeout(1)
                 s.bind((self.net.dev, 0x86DD))
                 for mac in targets:
-                    s.send(packet(mac, self.net.mac, self.net.link6, lifetime, dns))
-        except (OSError, ValueError):
-            pass
+                    try:
+                        s.send(packet(mac, self.net.mac, self.net.link6, lifetime, dns))
+                        done.add(mac)
+                    except (OSError, ValueError) as e:
+                        self.report(e)
+        except OSError as e:
+            self.report(e)
+        return done
 
     def update(self, net, macs, now):
-        """Tell new devices at once and the others every minute. Take it back from those
-        that no longer use the Pi."""
+        """Tell new devices at once, a few times in a row like any router, and then every
+        minute. Take it back from those that no longer use the Pi. What has failed is due
+        again the next time."""
         if self.net and self.net.key() != net.key():
             self.stop()
         self.net = net
-        gone = [m for m in self.told if m not in macs]
-        self.send(gone, 0, self.dns)
-        for m in gone:
+        for m in [m for m in self.told if m not in macs]:
             del self.told[m]
-        due = [m for m in macs if now - self.told.get(m, -60) >= 60]
+            self.leaving[m] = now + LIFETIME
+        for m in [m for m, until in self.leaving.items() if m in macs or until <= now]:
+            del self.leaving[m]
+        for m in self.send(list(self.leaving), 0, self.dns):
+            del self.leaving[m]
         dns = net.global6[0] if net.global6 else ''
         if dns != self.dns:
             # The address has changed, which is not worth keeping for those that know it.
             self.send(list(self.told), 0, self.dns)
-            self.dns, due = dns, list(macs)
-        self.send(due, LIFETIME, dns)
+            self.dns, self.told = dns, {}
+        due = [m for m in macs if m not in self.told or now - self.told[m][0] >= (10 if self.told[m][1] < 3 else 60)]
+        done = self.send(due, LIFETIME, dns)
         for m in due:
-            self.told[m] = now
+            if m in done:
+                self.told[m] = now, self.told.get(m, (0, 0))[1] + 1
+                self.failed.pop(m, None)
+            else:
+                self.failed[m] = self.failed.get(m, 0) + 1
+        self.failed = {m: n for m, n in self.failed.items() if m in macs}
 
     def stop(self):
-        self.send(list(self.told), 0, self.dns)
-        self.told, self.net, self.dns = {}, None, ''
+        waiting = [*self.told, *self.leaving]
+        for _ in range(3):
+            done = self.send(waiting, 0, self.dns)
+            waiting = [m for m in waiting if m not in done]
+            if not waiting or not self.net:
+                break
+            time.sleep(0.1)
+        self.told, self.failed, self.leaving, self.net, self.dns = {}, {}, {}, None, ''
+
+
+# ------------------------------------------------------ whether it has worked
+
+def ping(targets, source, dev, wait=1.0):
+    """Ask several addresses for a sign of life, from one of our own. Return those that
+    have answered."""
+    found = set()
+    number = os.urandom(2)
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev.encode() + b'\0')
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 1)
+            s.bind((source, 0))
+            index, start = socket.if_nametoindex(dev), time.monotonic()
+            for turn in range(2):
+                for a in targets:
+                    try:
+                        s.sendto(b'\x80\0\0\0' + number + b'\0' + bytes([turn]) + b'QforPi', (a, 0, 0, index if a.startswith('ff') else 0))
+                    except OSError:
+                        continue
+                while time.monotonic() - start < wait * (turn + 1) / 2:
+                    s.settimeout(max(0.01, start + wait * (turn + 1) / 2 - time.monotonic()))
+                    try:
+                        data, peer = s.recvfrom(1500)
+                    except OSError:
+                        break
+                    if data[:1] == b'\x81' and data[4:6] == number:
+                        found.add(peer[0].partition('%')[0])
+    except OSError:
+        pass
+    return found
+
+
+def check(net, macs):
+    """Find out which devices send their IPv6 through the Pi. An echo from an address that
+    only the Pi has can only be answered by way of the router that the device has chosen.
+    Return {MAC: True or False}, or None for a device that answers no echo at all, as
+    computers with Windows usually do."""
+    out = dict.fromkeys(macs)
+    if not net.global6 or not macs:
+        return out
+    # Their addresses for the internet are only known after they have answered from there.
+    ping(ping(['ff02::1'], net.global6[0], net.dev), net.global6[0], net.dev, 0.6)
+    near = [ipaddress.ip_network(n) for n in net.near6 if not n.startswith(('fe80', config.OWN6))]
+    addresses = {a: mac for a, mac in system.neighbours(net).items()
+                 if ':' in a and mac in out and any(ipaddress.ip_address(a) in n for n in near)}
+    direct, through = (ping(list(addresses), source, net.dev) for source in (net.global6[0], config.OWN6))
+    for a, mac in addresses.items():
+        if a in through:
+            out[mac] = True
+        elif a in direct and out[mac] is None:
+            out[mac] = False
+    return out
