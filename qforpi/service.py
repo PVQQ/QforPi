@@ -308,11 +308,14 @@ class Service:
             self.traffic.sample(net, self.clients, clock_ready(), 15)
             self.traffic.save(600)
         if not on:
-            if self.have or self.held is not None or self.status != 'off':
+            if self.have or self.held is not None or self.status != 'off' or fresh and 'qforpi' in tables:
                 self.failed = False
                 self.halt()
                 self.failover.standby = None
                 self.names.want([], '')
+                if 'qforpi' in system.tables():
+                    # Devices are still held. Do not say that they are not, and try again.
+                    raise Failure('firewall')
                 self.set_status('off')
             return
         if not net:

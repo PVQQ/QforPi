@@ -2,7 +2,8 @@
 # Runs each time the service has ended. If even the program for that is broken, do the
 # least that is needed: the rules of the proxy must not stay without the proxy.
 cd "$(dirname "$0")/.." || exit
-/usr/bin/python3 -B -m qforpi cleanup && exit
+# A file that was cut off does nothing, and that without an error.
+[ "$(/usr/bin/python3 -B -m qforpi cleanup)" = 'done' ] && exit
 
 run=${QFORPI_RUN:-/run/qforpi}
 stopped() {

@@ -1,6 +1,7 @@
 """Everything that needs no network. Run with: python3 -m unittest discover -s tests"""
 import base64
 import contextlib
+import importlib
 import io
 import ipaddress
 import json
@@ -8,6 +9,7 @@ import os
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,7 +19,8 @@ import unittest
 
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 from qforpi import (Failure, api, config, core, devices, dhcp, direct, fetch, geo, health, journal, names, netlink, nodes, ra, rules, service, store, system,    # noqa: E402
                     updates, web)
 
@@ -1048,14 +1051,20 @@ class Failures(unittest.TestCase):
 class Direct(unittest.TestCase):
     """The command that lifts a block"""
 
-    def lift(self, starts=True, saves=True, net=NET, enabled=True, answers='off'):
+    def lift(self, starts=True, saves=True, net=NET, enabled=True, answers='off', writes=True, forward='1', reads=True, stays=False,
+             damage=None, old=False, why='noRoute'):
         st = store.Store()
         state = st.read()
         state.node, state.enabled, state.settings['strict'], state.dhcp['on'] = nodes.parse(REALITY), enabled, 'always', True
         st.save(state)
         with open(system.STRICT, 'w') as f:
             f.write('table')
-        done, kernel = [], types.SimpleNamespace(tables={'qforpi': 1}, forward='0')
+        if damage in ('cut', 'letters'):
+            self.addCleanup(lambda: os.path.exists(st.path) and os.unlink(st.path))
+            with open(st.path, 'r+b') as f:
+                f.seek(-9, 2)
+                f.write(b'\xff') if damage == 'letters' else f.truncate()
+        done, kernel = [], types.SimpleNamespace(tables={'qforpi': 1, **({'qforpi_base': 1} if old else {})}, forward='0')
 
         def run(*a, **k):
             if a[:2] == ('systemctl', 'start'):
@@ -1063,19 +1072,37 @@ class Direct(unittest.TestCase):
                 with open(folder + '/status', 'w') as f:
                     f.write(answers)
                 kernel.forward = '1'
+                if starts and answers == 'off' and writes:
+                    kernel.tables['qforpi_base'] = 2
             return (starts if a[1:2] == ('start',) else True), ''
+
+        def tables():
+            if not reads:
+                raise OSError(105, 'full')
+            return kernel.tables
+
+        def renew(body):
+            done.append('qforpi_base')
+            if not writes:
+                return 'Error: Could not process rule'
+            kernel.tables['qforpi_base'] = 3
+            return ''
+
+        def broken():
+            raise NameError('damaged')
 
         def fails(state):
             raise Failure('disk')
         read = system.read
         out = io.StringIO()
         with contextlib.ExitStack() as stack:
-            for target, name, new in ((system, 'run', run), (system, 'tables', lambda: kernel.tables), (system, 'find_net', lambda dev: (net, '')),
-                                      (system, 'clean_up', lambda *a, **k: kernel.tables.pop('qforpi', None)), (system, 'answers_dns', lambda addr: False),
-                                      (system, 'replace', lambda name, body: kernel.tables.update({name: 1}) or done.append(name)),
-                                      (system, 'be_router', lambda net: setattr(kernel, 'forward', '1')), (system, 'make_way', lambda *a: None),
+            for target, name, new in ((system, 'run', run), (system, 'tables', tables), (system, 'find_net', lambda dev: (net, '' if net else why)),
+                                      (system, 'clean_up', lambda *a, **k: stays or kernel.tables.pop('qforpi', None)), (system, 'answers_dns', lambda addr: False),
+                                      (system, 'renew', renew),
+                                      (system, 'be_router', lambda net: setattr(kernel, 'forward', forward)), (system, 'make_way', lambda *a: None),
                                       (system, 'read', lambda path: kernel.forward if path.endswith('ip_forward') else read(path)),
-                                      (direct, 'time', types.SimpleNamespace(sleep=lambda s: None))) + (() if saves else ((store.Store, 'put', lambda self, s: fails(s)),)):
+                                      (direct, 'time', types.SimpleNamespace(sleep=lambda s: None))) + (() if saves else ((store.Store, 'put', lambda self, s: fails(s)),)) + (
+                                          ((store, 'Store', broken),) if damage == 'program' else ()):
                 stack.callback(setattr, target, name, getattr(target, name))
                 setattr(target, name, new)
             with contextlib.redirect_stdout(out):
@@ -1084,28 +1111,180 @@ class Direct(unittest.TestCase):
 
     def test_like_the_page(self):
         code, done, out, enabled, held = self.lift()
-        self.assertEqual((code, done, enabled, held), (0, ['start'], False, False))
+        self.assertEqual((code, done, enabled, held), (direct.WORKED, ['start'], False, False))
         self.assertIn('要重新打开，到管理页启用', out)
         self.assertNotIn('DHCP', out)       # which goes on
 
     def test_service_that_does_not_come_back(self):
         for how in ({'starts': False}, {'answers': 'starting'}):
             code, done, out, enabled, held = self.lift(**how)
-            self.assertEqual((code, done, enabled, held), (0, ['start', 'qforpi_base'], False, False))
+            self.assertEqual((code, done, enabled, held), (direct.WORKED, ['start', 'qforpi_base'], False, False))
             self.assertIn('重新运行一遍安装命令', out)
             self.assertIn('重新打开 DHCP', out)
 
     def test_settings_that_cannot_be_saved(self):
         """The service would read that the proxy is on, and block again."""
         code, done, out, enabled, held = self.lift(saves=False)
-        self.assertEqual((code, done, enabled, held), (0, ['qforpi_base'], True, False))
+        self.assertEqual((code, done, enabled, held), (direct.WORKED, ['qforpi_base'], True, False))
         self.assertIn('还会按原来的设置运行', out)
 
     def test_no_network(self):
-        code, done, out, enabled, held = self.lift(starts=False, net=None)
-        self.assertEqual((code, held), (direct.GONE_WRONG, False))
-        self.assertIn('没有成功', out)
-        self.assertNotIn('现在直连', out)
+        """The service comes back all the same, but nobody gets anywhere through this Pi."""
+        for starts in (True, False):
+            code, done, out, enabled, held = self.lift(starts=starts, net=None)
+            self.assertEqual((code, enabled, held), (direct.GONE_WRONG, False, False))
+            self.assertIn('树莓派自己没有连上网络', out)
+            self.assertNotIn('现在直连', out)
+            self.assertEqual('重新打开 DHCP' in out, not starts)
+        # The table from before stays as it is then.
+        self.assertEqual(self.lift(net=None, writes=False, old=True)[1], ['start'])
+        self.assertIn('网关改成主路由的 IP', self.lift(net=None, why='ownGateway')[2])
+
+    def test_damage(self):
+        code, done, out, enabled, held = self.lift(damage='program')
+        self.assertEqual((code, done), (direct.WORKED, ['qforpi_base']))
+        self.assertIn('程序坏了', out)
+        self.assertIn('重新打开 DHCP', out)
+        # The service starts, with settings that do not hand out addresses.
+        for damage in ('cut', 'letters'):
+            code, done, out, enabled, held = self.lift(damage=damage)
+            self.assertEqual((code, done), (direct.WORKED, ['start']))
+            self.assertIn('要重新打开，到管理页启用', out)
+            self.assertIn('重新打开 DHCP', out)
+            os.unlink(store.Store().path)
+
+    def test_rules_for_an_old_address(self):
+        """What is there from before does not count as a success."""
+        for answers in ('off', 'starting'):
+            code, done, out, enabled, held = self.lift(answers=answers, writes=False, old=True)
+            self.assertEqual((code, done), (direct.GONE_WRONG, ['start', 'qforpi_base']))
+            self.assertIn('没有成功', out)
+
+    def test_success_is_what_the_kernel_has(self):
+        for how in ({'writes': False}, {'forward': '0'}, {'starts': True, 'writes': False}, {'reads': False}, {'stays': True},
+                    {'starts': True, 'stays': True}):
+            with self.subTest(**how):
+                code, done, out, enabled, held = self.lift(**{'starts': False, **how})
+                self.assertEqual(code, direct.GONE_WRONG)
+                self.assertIn('没有成功', out)
+                self.assertNotIn('现在直连', out)
+                # The advice to use automatic addresses needs somebody who hands them out.
+                self.assertIn('重新打开 DHCP', out)
+
+
+class Scripts(unittest.TestCase):
+    """The shell scripts that take over when the program is damaged. Files stand for the tables."""
+
+    def setUp(self):
+        self.place = tempfile.mkdtemp(dir=folder)
+        for name in ('opt/qforpi', 'opt/systemd', 'bin', 'tables', 'net/ipv4', 'net/ipv6/conf/all', 'run', 'etc'):
+            os.makedirs(self.place + '/' + name)
+        self.put('etc/state.json', '{"dhcp": {"on": true, "from": ""}}')
+        for name, text in {'nft': '[ "$1 $2" = "list table" ] && exec test -e %s/tables/$4\n[ "$1" = delete ] && exec rm %s/tables/$4\nexit 1' % ((self.place,) * 2),
+                           'systemctl': 'exit 0', 'sleep': 'exit 0', 'id': 'echo 0'}.items():
+            self.put('bin/' + name, '#!/bin/sh\n' + text + '\n')
+            os.chmod(self.place + '/bin/' + name, 0o755)
+
+    def put(self, name, text=''):
+        with open(self.place + '/' + name, 'w') as f:
+            f.write(text)
+
+    def there(self, name):
+        return os.path.exists(self.place + '/' + name)
+
+    def call(self, name, text, program, *args, base=True):
+        """Run a script with a program like that, and with a block in place."""
+        for table in ('qforpi', 'qforpi_base')[:1 + base]:
+            self.put('tables/' + table)
+        self.put('net/ipv4/ip_forward', '0')
+        self.put('net/ipv6/conf/all/forwarding', '0')
+        self.put('opt/qforpi/__main__.py', program)
+        for path, own in (('/opt/qforpi', 'opt'), ('/run/qforpi', 'run'), ('/etc/qforpi', 'etc'), ('/proc/sys/net', 'net')):
+            text = text.replace(path, self.place + '/' + own)
+        self.put(name, text)
+        env = {'PATH': self.place + '/bin:' + os.environ['PATH'], 'QFORPI_RUN': self.place + '/run', 'LC_ALL': 'C.UTF-8'}
+        p = subprocess.run(['sh', self.place + '/' + name, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        return p.returncode, p.stdout.decode()
+
+    def test_command(self):
+        with open(ROOT + '/install.sh', encoding='utf8') as f:
+            text = f.read().partition("/usr/local/bin/qforpi <<'C'\n")[2].partition('\nC\n')[0] + '\n'
+        ends = lambda code: "print('from Python')\nraise SystemExit(%d)" % code
+        self.assertEqual(self.call('command', text, ends(direct.WORKED), 'direct'), (0, 'from Python\n'))
+        self.assertEqual(self.call('command', text, ends(direct.GONE_WRONG), 'direct'), (3, 'from Python\n'))
+        self.assertTrue(self.there('tables/qforpi'))
+        self.put('run/shut')
+        for program in ('', 'nonsense(', 'raise SystemExit(1)'):
+            code, out = self.call('command', text, program, 'direct')
+            self.assertEqual((code, self.there('tables/qforpi')), (0, False))
+            self.assertIn('断网已经解除', out)
+            self.assertIn('重新打开 DHCP', out)
+            with open(self.place + '/net/ipv4/ip_forward') as f4, open(self.place + '/net/ipv6/conf/all/forwarding') as f6:
+                self.assertEqual((f4.read(), f6.read()), ('1\n', '1\n'))
+        os.unlink(self.place + '/tables/qforpi_base')
+        code, out = self.call('command', text, '', 'direct', base=False)
+        self.assertEqual((code, '没有成功' in out, '断网已经解除' in out), (3, True, False))
+        self.assertEqual(self.call('command', text, "import sys\nprint(sys.argv[1:])", 'status'), (0, "['status']\n"))
+        missing = text.replace('cd /opt/qforpi', 'cd /opt/qforpi/gone')
+        self.assertEqual(self.call('command', missing, '', 'direct')[0], 0)
+        self.assertFalse(self.there('tables/qforpi'))
+        self.assertEqual(self.call('command', missing, '', 'status'), (1, ''))
+
+    def test_cleanup(self):
+        with open(ROOT + '/systemd/cleanup.sh', encoding='utf8') as f:
+            text = f.read()
+        self.assertEqual((self.call('opt/systemd/cleanup.sh', text, "print('done')"), self.there('tables/qforpi')), ((0, ''), True))
+        for program in ('', 'nonsense(', "print('something else')"):
+            self.assertEqual((self.call('opt/systemd/cleanup.sh', text, program), self.there('tables/qforpi')), ((0, ''), False))
+
+    def test_the_word_for_the_script(self):
+        main = importlib.import_module('qforpi.__main__')
+        for target, name, new in ((system, 'after_service', lambda result: None), (os, 'geteuid', lambda: 0), (sys, 'argv', ['qforpi', 'cleanup'])):
+            self.addCleanup(setattr, target, name, getattr(target, name))
+            setattr(target, name, new)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main.main()
+        self.assertEqual(out.getvalue(), 'done\n')
+
+    def test_password_that_cannot_be_saved(self):
+        main = importlib.import_module('qforpi.__main__')
+        self.addCleanup(setattr, web, 'write_file', web.write_file)
+        self.addCleanup(setattr, sys, 'stdin', sys.stdin)
+
+        def full(path, text):
+            raise Failure('disk')
+        web.write_file = full
+        for password, reason in (('long enough', '存储卡'), ('short', '8 到 128')):
+            sys.stdin = io.StringIO(password + '\n')
+            with self.assertRaises(SystemExit) as e:
+                main.passwd([])
+            self.assertIn(reason, e.exception.code)
+
+
+class TurnedOff(unittest.TestCase):
+    """The page says that the proxy is off only if its rules are gone."""
+
+    def test_rules_that_stay(self):
+        svc, kernel = service.Service(store.Store(), 8866), {'qforpi_base': 1, 'qforpi': 2}
+        stuck = [True]
+        for target, name, new in ((system, 'find_net', lambda dev: (NET, '')), (system, 'tables', lambda: dict(kernel)),
+                                  (system, 'clean_up', lambda **k: stuck[0] or kernel.pop('qforpi', None)),
+                                  (svc, 'be_gateway', lambda *a, **k: None), (svc, 'strict_file', lambda *a: None), (svc, 'devices', lambda net: [])):
+            self.addCleanup(setattr, target, name, getattr(target, name))
+            setattr(target, name, new)
+        # Left behind by one that was killed, and just after the page has turned it off
+        for status in ('off', 'running'):
+            kernel['qforpi'], stuck[0], svc.stale = 2, True, True
+            svc.set_status(status)
+            for _ in range(2):
+                with self.assertRaises(Failure) as e:
+                    svc.tick()
+                svc.fail(e.exception, svc.asked)
+                self.assertEqual((e.exception.key, svc.status, svc.held), ('firewall', 'firewall', None))
+            stuck[0] = False
+            svc.tick()
+            self.assertEqual((svc.status, 'qforpi' in kernel), ('off', False))
 
 
 class AfterTheService(unittest.TestCase):

@@ -207,6 +207,19 @@ class World:
         p.stdout.readline()
         return p
 
+    def stubborn_nft(self):
+        """Put an nft in front of the real one that shows what there is, but changes nothing."""
+        path = self.folder + '/bin/nft'
+        with open(path, 'w') as f:
+            f.write('#!/bin/sh\n[ "$1" = -f ] && { cat >/dev/null; echo "Error: no such module" >&2; exit 1; }\n'
+                    'PATH=%s exec nft "$@"\n' % os.environ['PATH'])
+        os.chmod(path, 0o755)
+
+    def ruin(self, folder, text):
+        """A program that is damaged"""
+        with open(folder + '/qforpi/__main__.py', 'w') as f:
+            f.write(text)
+
     def wait_panel(self):
         for _ in range(100):
             with contextlib.suppress(OSError):
@@ -454,6 +467,18 @@ def test_strict(w):
     p.ok('stop')
     expect('off means off', c(far), '^' + lab.ROUTER_WAN)
     p.apply('start')
+    # nftables does not let go of the rules.
+    w.expected.add('error in proxy: firewall')
+    w.stubborn_nft()
+    s = p.ok('stop')
+    expect('the page does not say off before it is', (s['status'], c("web('%s', timeout=2)" % lab.SITE)), "'firewall', 'failed")
+    os.unlink(w.folder + '/bin/nft')
+    end = time.time() + 20
+    while p.ok('state')['status'] != 'off' and time.time() < end:
+        time.sleep(0.5)
+    expect('and it is as soon as that works', (p.ok('state')['status'], c(far)), "'off', '" + lab.ROUTER_WAN)
+    p.ok('clearErrors')
+    p.apply('start')
 
     # A client that tries all the time, while all kinds of things happen
     before = len(w.direct())
@@ -549,6 +574,38 @@ while True:
     offline = c("web('%s', timeout=1)" % lab.SITE)
     lab.spawn('pi', sys.executable, '-m', 'qforpi', 'direct', env=w.env).wait()
     expect('the command makes it one', (offline, c(far)), "'failed.*'" + lab.ROUTER_WAN)
+    # The same, but nftables does not take the rules. Neither the command nor the script
+    # around it, for a program that is broken, may say that all is well.
+    w.stubborn_nft()
+    lab.ns('pi', 'nft flush ruleset')
+    p1 = lab.spawn('pi', sys.executable, '-m', 'qforpi', 'direct', env=w.env, stdout=-1)
+    said = p1.communicate()[0].decode()
+    expect('and says so if that fails', (p1.returncode, '没有成功' in said, '现在直连' in said), (3, True, False))
+    with open(os.path.dirname(HERE) + '/install.sh', encoding='utf8') as f:
+        script = f.read().partition("/usr/local/bin/qforpi <<'C'\n")[2].partition('\nC\n')[0]
+    os.makedirs(w.folder + '/ruin/qforpi')
+    w.ruin(w.folder + '/ruin', 'nonsense(')
+    with open(w.folder + '/command', 'w') as f:
+        f.write(script.replace('/opt/qforpi', w.folder + '/ruin').replace('/run/qforpi', w.folder + '/run'))
+
+    def command():
+        p = lab.spawn('pi', 'sh', w.folder + '/command', 'direct', env={**w.env, 'PYTHONPATH': ''}, stdout=-1)
+        said = p.communicate()[0].decode()
+        return p.returncode, '没有成功' in said, '断网已经解除' in said
+    expect('so does the script', command(), (3, True, False))
+    os.unlink(w.folder + '/bin/nft')
+    lab.ns('pi', 'nft add table inet qforpi_base')
+    lab.ns('pi', 'nft add table inet qforpi')
+    expect('which works otherwise', command(), (0, False, True))
+    # Python runs an empty file without an error.
+    lab.ns('pi', 'nft add table inet qforpi')
+    w.ruin(w.folder + '/ruin', '')
+    expect('even if the program is an empty file', command(), (0, False, True))
+    lab.ns('pi', 'nft add table inet qforpi')
+    shutil.rmtree(w.folder + '/ruin')
+    expect('or is not there at all', command(), (0, False, True))
+    expect('and has lifted the block', lab.ns('pi', 'nft list tables'), '^table inet qforpi_base\n$')
+    lab.ns('pi', 'nft flush ruleset')
     w.start_qforpi()
     p = w.panel = w.wait_panel()
     time.sleep(2)
@@ -560,8 +617,7 @@ while True:
     os.makedirs(broken + '/systemd')
     os.makedirs(broken + '/qforpi')
     shutil.copy(os.path.dirname(HERE) + '/systemd/cleanup.sh', broken + '/systemd/')
-    with open(broken + '/qforpi/__main__.py', 'w') as f:
-        f.write('nonsense(')
+    w.ruin(broken, 'nonsense(')
     env = {**w.env, 'SERVICE_RESULT': 'exit-code', 'PYTHONPATH': ''}
     w.crash(clean_up=False)
     lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
@@ -578,6 +634,7 @@ while True:
     os.unlink(w.folder + '/run/hold')
     expect('but not for an upgrade', c("web('%s', timeout=1)" % lab.SITE), '^failed')
     os.unlink(w.folder + '/run/strict')
+    w.ruin(broken, '')
     lab.spawn('pi', 'sh', broken + '/systemd/cleanup.sh', env=env).wait()
     expect('with a broken program, too', (now, c(far)), "'failed.*'" + lab.ROUTER_WAN)
     w.start_qforpi()

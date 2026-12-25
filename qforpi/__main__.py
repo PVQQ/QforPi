@@ -60,8 +60,8 @@ def passwd(args):
             sys.exit('两次输入不一致')
         try:
             web.Auth().set(password)
-        except Failure:
-            sys.exit('密码需要 8 到 128 个字符')
+        except Failure as e:
+            sys.exit('密码需要 8 到 128 个字符' if e.key == 'shortPassword' else '密码保存不了，请检查存储卡是不是满了或者坏了')
         print('已更新')
     # The running service reads the file again.
     system.run('systemctl', 'kill', '-s', 'HUP', '--kill-who=main', 'qforpi.service')
@@ -87,6 +87,7 @@ def main():
             system.clean_up(everything=True)
         else:
             system.after_service(os.environ.get('SERVICE_RESULT', ''))
+            print('done')       # for cleanup.sh
     elif command == 'passwd':
         passwd(args)
     elif command == 'direct':
@@ -103,4 +104,5 @@ def main():
         sys.exit(0 if running else 1)
 
 
-main()
+if __name__ == '__main__':
+    main()

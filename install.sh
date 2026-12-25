@@ -99,6 +99,8 @@ restore() {
         rm -rf "$DIR/old"
         if [ -f "$work/qforpi.conf" ]; then cp "$work/qforpi.conf" "$CONF/qforpi.conf"; else rm -f "$CONF/qforpi.conf"; fi
         if [ -f "$DIR/systemd/qforpi.service" ]; then cp "$DIR/systemd/qforpi.service" /etc/systemd/system/qforpi.service; fi
+        # 命令和程序要是同一个版本的，它们之间有约定的返回值。
+        if [ -f "$work/command" ]; then cp "$work/command" /usr/local/bin/qforpi; fi
         systemctl daemon-reload
         systemctl restart qforpi.service
         warn "已换回原来的版本和设置"
@@ -313,6 +315,7 @@ chmod -R u=rwX,go=rX "$new"
 
 # 从这里到新版本启动，设备的流量会等待，不会直连。出错时由 restore 恢复。
 if [ -f "$CONF/qforpi.conf" ]; then cp "$CONF/qforpi.conf" "$work/qforpi.conf"; fi
+if [ -f /usr/local/bin/qforpi ]; then cp /usr/local/bin/qforpi "$work/command"; fi
 if [ -d "$DIR/qforpi" ]; then had=1; fi
 swapping=1
 if [ -d /run/qforpi ]; then touch /run/qforpi/hold; fi
@@ -336,18 +339,37 @@ if [ -n "$iface" ]; then set_option IFACE "$iface"; fi
 
 cat >/usr/local/bin/qforpi <<'C'
 #!/bin/sh
-cd /opt/qforpi || exit
+cd /opt/qforpi 2>/dev/null || { [ "$1" = direct ] && cd /; } || {
+    echo '找不到 /opt/qforpi，请重新运行一遍安装命令。' >&2
+    exit 1
+}
 [ "$1" = direct ] || exec python3 -B -m qforpi "$@"
 python3 -B -m qforpi direct 2>/dev/null
-code=$?
-case $code in 0|3) exit $code;; esac
+# 4 是成功，3 是没成功。程序文件被截断时，Python 什么也不做就返回 0，所以 0 不算数。
+case $? in
+    4) exit 0 ;;
+    3) exit 3 ;;
+esac
 # 程序坏了，也要能解除断网。
 if [ "$(id -u)" != 0 ]; then echo '请用 sudo 运行' >&2; exit 1; fi
 systemctl stop qforpi.service
 rm -f /run/qforpi/strict
 nft delete table inet qforpi 2>/dev/null
 echo 1 >/proc/sys/net/ipv4/ip_forward
-echo '断网已经解除，但是 QforPi 的程序坏了。请重新运行一遍安装命令。'
+if [ -e /run/qforpi/shut ] && [ -e /proc/sys/net/ipv6 ]; then echo 1 >/proc/sys/net/ipv6/conf/all/forwarding; fi
+# 以内核里实际的状态为准。
+if nft list table inet qforpi_base >/dev/null 2>&1 && ! nft list table inet qforpi >/dev/null 2>&1 &&
+    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]; then
+    code=0
+    echo '断网已经解除，但是 QforPi 的程序坏了。请重新运行一遍安装命令。'
+else
+    code=3
+    echo '没有成功，设备可能还是上不了网。请把设备的 IP 设置改回自动，再重新运行一遍安装命令。'
+fi
+if grep -q '"dhcp": {"on": true' /etc/qforpi/state.json 2>/dev/null; then
+    echo '注意：树莓派已经不分配 IP 了。请马上到主路由里重新打开 DHCP，否则设备两小时内会断网。'
+fi
+exit $code
 C
 chmod 755 /usr/local/bin/qforpi
 cp "$DIR/systemd/qforpi.service" /etc/systemd/system/qforpi.service
