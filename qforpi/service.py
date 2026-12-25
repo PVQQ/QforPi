@@ -174,7 +174,7 @@ class Service:
         if net:
             self.net = net
             self.be_gateway(net, now, state)
-            self.clients = system.devices()
+            self.clients = self.devices(net)
         if not state.enabled or not state.node:
             if self.have or self.status != 'off':
                 self.halt()
@@ -227,6 +227,11 @@ class Service:
         mode = state.settings['ipv6']
         return mode if mode != 'direct' and net.routed6 and net.link6 and net.global6 else ''
 
+    @staticmethod
+    def devices(net):
+        lan = ipaddress.ip_network(net.lan)
+        return [d for d in system.devices() if ipaddress.ip_address(d[1]) in lan]
+
     def be_gateway(self, net, now, state):
         """The part that works without the proxy, too."""
         if now - self.checked >= 60 or not self.base or self.base[0] != net.key():
@@ -240,9 +245,8 @@ class Service:
         if base != self.base or 'qforpi_base' not in system.tables():
             if not self.base:
                 # Those that the service before this one has seen
-                lan = ipaddress.ip_network(net.lan)
-                self.clients = [d for d in system.devices() if ipaddress.ip_address(d[1]) in lan]
-            error = system.replace('qforpi_base', system.base_rules(net, dns))
+                self.clients = self.devices(net)
+            error = system.renew('qforpi_base', system.base_rules(net, dns))
             if error:
                 raise Failure('firewall', error.strip()[-300:])
             if not self.base or self.base[0] == base[0]:

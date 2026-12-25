@@ -348,9 +348,20 @@ while True:
     expect('visitor before', visitor.recv(100), b'hello 1')
     w.use('vless reality vision')
     time.sleep(2)
-    with contextlib.suppress(OSError):
+    try:
         visitor.send(b'2')
-        expect('visitor stays connected', visitor.recv(100), b'hello 2')
+        got = visitor.recv(100)
+    except OSError as e:
+        got = repr(e)
+    expect('visitor stays connected', got, b'hello 2')
+    # A restart or a change of the network renews the rules, but not what they have learned.
+    w.restart()
+    try:
+        visitor.send(b'3')
+        got = visitor.recv(100)
+    except OSError as e:
+        got = repr(e)
+    expect('visitor stays connected after a restart', got, b'hello 3')
     expect('an old direct connection does not', os.path.exists(w.folder + '/up') and os.path.exists(w.folder + '/gone'), True)
     old.kill()
     server.kill()

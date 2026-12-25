@@ -197,6 +197,12 @@ def replace(name, body):
     return nft('table inet %s {}\ndelete table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body))
 
 
+def renew(name, body):
+    """Like replace, but the sets keep what they have learned from the traffic. That fails
+    when another version has made them in another way."""
+    return nft('table inet %s {}\nflush table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body)) and replace(name, body)
+
+
 def tables():
     ok, out = run('nft', 'list', 'tables')
     return {line.split()[-1] for line in out.splitlines() if line.startswith('table inet ')} if ok else set()
@@ -355,6 +361,7 @@ def hold_rules(net):
     devices would connect directly in the meantime, and learn wrong addresses."""
     return chain('hold', 'filter hook prerouting priority mangle', [
         'iifname != "%s" return' % net.dev,
+        'meta mark & %#x != 0 return' % INBOUND,
         'meta l4proto { tcp, udp } th dport 53 drop',
         'fib daddr type != unicast return',
         'ip daddr { %s } return' % ', '.join(config.PRIVATE),
