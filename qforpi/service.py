@@ -10,7 +10,7 @@ import os
 import threading
 import time
 
-from . import DATA, RULES, RUN, Failure, config, core, fetch, geo, nodes, ra, system
+from . import DATA, RULES, RUN, Failure, config, core, devices, dhcp, fetch, geo, nodes, ra, system
 
 TICK = 5
 LONG_AGO = -1000
@@ -54,6 +54,7 @@ class Service:
         self.net = self.core = self.live = None
         self.have = self.base = self.rules = None
         self.dns, self.six, self.node6 = '', '', False
+        self.always = frozenset()
         self.standby, self.steady, self.failures = None, 0, 0
         self.clients = []
         self.own_dns = False
@@ -64,7 +65,11 @@ class Service:
         self.retry = self.resolved = 0
         self.checked = self.asked6 = LONG_AGO
         self.advertiser = ra.Advertiser()
+        self.dhcp = dhcp.Server()
+        self.traffic = devices.Traffic()
         self.asked = 0          # how often the state has changed
+        self.done = 0           # what the loop has seen of that
+        self.looked = LONG_AGO  # for another DHCP server
         self.failed = self.holding = False
         self.wake = threading.Event()
         self.closing = threading.Event()
@@ -105,6 +110,12 @@ class Service:
             self.set_status('starting')
         self.wake.set()
 
+    def settle(self, limit=8):
+        """Wait until the loop has seen the last change."""
+        want, end = self.asked, time.monotonic() + limit
+        while self.done < want and time.monotonic() < end:
+            time.sleep(0.05)
+
     # The loop
 
     def run(self):
@@ -125,7 +136,11 @@ class Service:
                 self.fail(Failure('service', type(e).__name__), asked)
                 if os.environ.get('QFORPI_DEBUG'):
                     raise
+            self.done = asked
             self.wake.wait(TICK)
+        self.dhcp.stop()
+        self.traffic.sample(self.net, self.clients, clock_ready())
+        self.traffic.save()
         self.halt()
 
     def close(self):
@@ -156,7 +171,7 @@ class Service:
             self.advertiser.stop()
         elif self.net and (self.core or self.holding):
             # The next version starts in a moment. IPv6 has to keep coming here until then.
-            system.replace('qforpi', system.hold_rules(self.net))
+            system.replace('qforpi', system.hold_rules(self.net, devices.chosen(self.store.read().devices, 'direct')))
         if self.rules is not None or self.core or self.holding:
             system.clean_up(leaving=leaving)
         self.rules = self.have = self.live = None
@@ -170,11 +185,13 @@ class Service:
         asked, now, state = self.asked, time.monotonic(), self.store.read()
         net, why = system.find_net(self.dev)
         if net and state.enabled and state.node and not self.core and not self.failed and not self.holding:
-            self.holding = not system.replace('qforpi', system.hold_rules(net))
+            self.holding = not system.replace('qforpi', system.hold_rules(net, devices.chosen(state.devices, 'direct')))
         if net:
             self.net = net
             self.be_gateway(net, now, state)
             self.clients = self.devices(net)
+            self.traffic.sample(net, self.clients, clock_ready(), 15)
+            self.traffic.save(600)
         if not state.enabled or not state.node:
             if self.have or self.status != 'off':
                 self.halt()
@@ -234,14 +251,15 @@ class Service:
 
     def be_gateway(self, net, now, state):
         """The part that works without the proxy, too."""
-        if now - self.checked >= 60 or not self.base or self.base[0] != net.key():
+        changed = self.dhcp.follow(net, state.dhcp)
+        if changed or now - self.checked >= 60 or not self.base or self.base[0] != net.key():
             self.checked = now
             self.own_dns = system.answers_dns(net.addr)
             system.be_router(net)
-            system.make_way(net, self.port)
+            system.make_way(net, self.port, dhcp=self.dhcp.running)
         # While the proxy is off, a device that asks the Pi for names still needs answers.
         dns = '' if self.own_dns else state.settings['local']
-        base = (net.key(), dns)
+        base = (net.key(), dns, net.near6)
         if base != self.base or 'qforpi_base' not in system.tables():
             if not self.base:
                 # Those that the service before this one has seen
@@ -279,12 +297,13 @@ class Service:
             self.dns = 'tcp-after-probe'
         self.cn, self.settings, self.mode6 = cn, s, six
         self.asked6 = time.monotonic()
+        self.always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
         self.node6 = six == 'proxy' and self.has_ipv6()
         if not system.policy_routes(True):
             raise Failure('firewall', 'ip rule')
         self.rules, self.failed, self.holding = None, False, False
         self.resolved, self.targets = time.monotonic(), self.servers(state, node, names)
-        self.write_rules(net, self.targets)
+        self.write_rules(net, self.targets, self.always, never)
         system.widen(True)
         self.live, self.have = node, want
 
@@ -295,21 +314,20 @@ class Service:
         c = core.Core(lambda sockets: config.build(node, s, net.addr, sockets, names, net.router, six, state.pins),
                       rules_dir(state), self.wake.set)
         self.core = c
-        ports = [(config.TPROXY, 'tcp'), (config.RESOLVER, 'tcp'), (config.RESOLVER, 'udp')]
-        ports += [(config.TPROXY, 'udp')] if s['udp'] else []
-        ports += [(config.RESOLVER, 'udp6')] if six else []
-        ports += [(config.TPROXY, 'tcp6')] if six == 'proxy' else []
+        ports = [(config.RESOLVER, 'tcp'), (config.RESOLVER, 'udp')] + ([(config.RESOLVER, 'udp6')] if six else [])
+        for port in (config.TPROXY, config.EVERYTHING):
+            ports += [(port, 'tcp')] + ([(port, 'udp')] if s['udp'] else []) + ([(port, 'tcp6')] if six == 'proxy' else [])
         c.wait(['check', 'relay', 'api'], ports)
 
     def has_ipv6(self):
         """Whether the server of the node has IPv6. It does not matter when nothing is proxied."""
-        return self.dns == 'off' or fetch.tcp_dns(self.core.dir + '/check6')
+        return self.dns == 'off' and not self.always or fetch.tcp_dns(self.core.dir + '/check6')
 
-    def write_rules(self, net, servers):
+    def write_rules(self, net, servers, always, never):
         self.six = {'proxy': 'proxy' if self.node6 else 'node'}.get(self.mode6, self.mode6)
-        want = (net.key(), self.six, frozenset(servers), self.own_dns and self.settings['keepDNS'])
+        want = (net.key(), self.six, frozenset(servers), self.own_dns and self.settings['keepDNS'], always, never)
         if want != self.rules:
-            error = system.replace('qforpi', system.proxy_rules(net, self.settings, self.cn, servers, self.six, want[3]))
+            error = system.replace('qforpi', system.proxy_rules(net, self.settings, self.cn, servers, self.six, *want[3:]))
             if error:
                 raise Failure('tproxy' if 'tproxy' in error else 'firewall', error.strip()[-300:])
             self.rules = want
@@ -323,17 +341,18 @@ class Service:
             system.policy_routes(True)
             if self.mode6:
                 system.own_address(True)
-        if self.mode6 == 'proxy' and now - self.asked6 >= (60 if not self.node6 else 600):
+        always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
+        if self.mode6 == 'proxy' and (now - self.asked6 >= (60 if not self.node6 else 600) or always != self.always):
             # The node may only have been down for a moment, or it is another one by now.
-            self.asked6 = now
+            self.asked6, self.always = now, always
             self.node6 = self.has_ipv6()
         read = read_rules(state)
         if now - self.resolved >= 600:
             self.resolved = now
             self.targets = self.servers(state, self.live, self.server_names(state, self.live, read))
-        self.write_rules(net, self.targets)
+        self.write_rules(net, self.targets, always, never)
         if self.six:
-            self.advertiser.update(net, {mac for mac, _ in self.clients}, now)
+            self.advertiser.update(net, {mac for mac, _ in self.clients} - never, now)
         elif self.advertiser.told:
             self.advertiser.stop()
 
@@ -460,13 +479,15 @@ class Service:
         c, net = self.core, self.net
         want = self.fingerprint(state, state.node, net)
         settings = {**state.settings, 'dnsTCP': self.settings['dnsTCP']}
-        new, old = (config.node_outbounds(n, settings, state.pins) for n in (state.node, standby['node']))
-        # Replacing the outbounds keeps connections alive. A node that drops UDP DNS needs a
-        # new start, which finds that out.
-        if ([o['tag'] for o in new] == [o['tag'] for o in old] and c and c.replace(new) and
+        # A switch keeps connections alive. A node that drops UDP DNS needs a new start, which
+        # finds that out.
+        if (c and c.switch(lambda turn: config.node_outbounds(state.node, settings, state.pins, self.mode6, turn)) and
                 (self.dns != 'udp' or fetch.udp_dns(('127.0.0.1', config.PROBE_DNS))) and same()):
             self.live, self.have = state.node, want
             self.asked6 = LONG_AGO
+        else:
+            # The core may be halfway. What it does has to match what the page shows.
+            self.have = None
         self.standby, self.steady = None, 0
         self.record('failback')
         self.wake.set()
@@ -479,6 +500,11 @@ class Service:
             # Whatever a server sends, the next one gets its turn.
             with contextlib.suppress(Exception):
                 updates.automatic(self)
+            with contextlib.suppress(Exception):
+                if self.dhcp.running and self.net and time.monotonic() - self.looked >= 600:
+                    # The router may have been reset, or somebody has added another one.
+                    self.looked = time.monotonic()
+                    self.dhcp.other = dhcp.others(self.net)
 
 
 def clock_ready():

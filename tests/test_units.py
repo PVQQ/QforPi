@@ -12,7 +12,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, geo, nodes, ra, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, devices, dhcp, geo, nodes, ra, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -173,10 +173,11 @@ class Config(unittest.TestCase):
 
     def test_routes(self):
         s, c = self.build(proxy='a.com 9.9.9.0/24', direct='geosite:apple')
-        rules = [(r.get('inboundTag') or r.get('domain') or r.get('ip') or 'rest', r.get('network', ''), r['outboundTag']) for r in c['routing']['rules']]
+        rules = [(r.get('inboundTag') or r.get('domain') or r.get('ip') or 'rest', r.get('network', ''), r.get('balancerTag') or r['outboundTag']) for r in c['routing']['rules']]
         self.assertEqual(rules, [
             (['resolver', 'resolver6'], '', 'dns'), (['relay', 'check', 'check6'], '', 'proxy'), (['check-dns', 'foreign-dns'], '', 'proxy-dns'),
             (['local-dns'], '', 'direct'), (['geoip:private'], '', 'direct'),
+            (['everything', 'everything6'], 'udp', 'proxy-udp'), (['everything', 'everything6'], 'tcp,udp', 'proxy'),
             (['domain:a.com'], 'udp', 'proxy-udp'), (['domain:a.com'], 'tcp,udp', 'proxy'), (['9.9.9.0/24'], 'udp', 'proxy-udp'), (['9.9.9.0/24'], 'tcp,udp', 'proxy'),
             (['geosite:apple'], 'tcp,udp', 'direct'), (['geosite:cn'], 'tcp,udp', 'direct'), (['geoip:cn'], 'tcp,udp', 'direct'),
             ('rest', 'udp', 'proxy-udp'), ('rest', 'tcp,udp', 'proxy')])
@@ -184,14 +185,15 @@ class Config(unittest.TestCase):
         # The server of the node is looked up before any rule that leads through the node.
         self.assertEqual([(d['address'], d['domains'][0]) for d in c['dns']['servers'][:3]],
                          [('192.168.1.1', 'domain:lan'), ('223.5.5.5', 'full:a.example.com'), ('1.1.1.1', 'domain:a.com')])
-        self.assertEqual({o['tag'] for o in c['outbounds']}, {'proxy', 'proxy-udp', 'proxy-dns', 'direct', 'dns'})
+        self.assertEqual({o['tag'] for o in c['outbounds']}, {'proxy.1', 'proxy-udp.1', 'proxy-dns.1', 'direct', 'dns.1'})
+        self.assertEqual([b['selector'] for b in c['routing']['balancers']], [['proxy.'], ['proxy-udp.'], ['proxy-dns.'], ['dns.']])
 
     def test_one_connection(self):
         """Nodes that share a connection have one outbound, and nothing refers to others."""
         _, c = self.build('hy2://x@example.com')
         tags = {o['tag'] for o in c['outbounds']}
-        self.assertEqual(tags, {'proxy', 'direct', 'dns'})
-        self.assertLessEqual({r['outboundTag'] for r in c['routing']['rules']}, tags)
+        self.assertEqual(tags, {'proxy.1', 'direct', 'dns.1'})
+        self.assertLessEqual({r.get('outboundTag') or r['balancerTag'] + '.1' for r in c['routing']['rules']}, tags)
 
     def test_quic_and_dns(self):
         s = config.DEFAULTS
@@ -410,6 +412,180 @@ class Rest(unittest.TestCase):
         pages = web.make_pages()
         self.assertEqual(set(pages), {'/', '/app.js', '/style.css', '/icon.svg'})
         self.assertNotIn(b'__LABELS__', pages['/app.js'][0])
+
+
+
+NET = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'dc:a6:32:11:22:33', 'fe80::1', ['2001:db8:1:2::5'], True)
+PHONE, TV, ROUTER = 'a4:83:e7:00:00:01', 'a4:83:e7:00:00:02', '00:11:22:33:44:55'
+
+
+class Devices(unittest.TestCase):
+    def test_settings(self):
+        clean = devices.check({PHONE: {'name': '  My   phone ', 'mode': 'proxy', 'x': 1}, TV: {'name': '', 'mode': ''}})
+        self.assertEqual(clean, {PHONE: {'name': 'My phone', 'mode': 'proxy'}})
+        self.assertEqual((devices.chosen(clean, 'proxy'), devices.chosen(clean, 'direct')), ({PHONE}, frozenset()))
+        for bad in ({'x': {}}, {PHONE.upper(): {}}, {PHONE: {'mode': 'x'}}, {PHONE: {'name': 3}}, {PHONE: 3}, [], {PHONE: {'name': 'a\u202eb'}}):
+            with self.assertRaises(Failure):
+                devices.check(bad)
+
+    def test_rules(self):
+        s = config.DEFAULTS
+        plain, own = (system.proxy_rules(NET, s, ([(1 << 24, (1 << 24) + 255)], []), set(), 'proxy', False, a, n) for a, n in (((), ()), ({PHONE}, {TV})))
+        self.assertNotIn('ether saddr', plain)
+        self.assertEqual(own.count('ether saddr { %s } return' % TV), 3)
+        self.assertEqual(own.count('ether saddr != { %s } ip daddr @cn4 return' % PHONE), 2)
+        first = own.index('ether saddr { %s } meta nfproto ipv4 meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:%d' % (PHONE, config.EVERYTHING))
+        self.assertLess(first, own.index(' meta nfproto ipv4 meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:%d' % config.TPROXY))
+
+    def test_traffic(self):
+        t, counters, clock = devices.Traffic(), {'up': {}, 'down4': {}, 'down6': {}}, [100.0]
+        old = system.learned, system.neighbours, devices.time.monotonic
+        system.learned = lambda name: dict(counters[name])
+        system.neighbours = lambda net: {'2001:db8::9': TV}
+        devices.time.monotonic = lambda: clock[0]
+        try:
+            def look(up, down4, down6=None):
+                counters.update(up=up, down4=down4, down6=down6 or {})
+                clock[0] += 10
+                t.sample(NET, [(PHONE, '192.168.1.20')])
+                return t.usage()
+            look({PHONE: 1000, ROUTER: 9999}, {'192.168.1.20': 50000})
+            u = look({PHONE: 2000, ROUTER: 99999}, {'192.168.1.20': 150000}, {'2001:db8::9': 700})
+            self.assertEqual(u, {PHONE: {'rate': [10000, 100], 'today': [150000, 2000], 'days': [150000, 2000]}})
+            # Rules made anew count from zero.
+            self.assertEqual(look({PHONE: 500}, {})[PHONE], {'rate': [0, 50], 'today': [150000, 2500], 'days': [150000, 2500]})
+            t.save()
+            self.assertEqual(devices.Traffic().usage()[PHONE]['days'], [150000, 2500])
+            t.forget(PHONE)
+            self.assertEqual(t.usage(), {})
+            t.days = {'2020-01-%02d' % d: {PHONE: [1, 1]} for d in range(1, 31)}
+            look({PHONE: 600}, {})
+            self.assertEqual(len(t.days), devices.DAYS)
+        finally:
+            system.learned, system.neighbours, devices.time.monotonic = old
+
+
+class DHCP(unittest.TestCase):
+    def setUp(self):
+        self.taken, self.old = {}, (dhcp.holders, system.neighbours)
+        dhcp.holders = lambda net, ips, wait=0: {ip: self.taken[ip] for ip in ips if ip in self.taken}
+        system.neighbours = lambda net: self.met
+        self.met = {}
+        self.s = dhcp.Server()
+        self.s.net, self.s.range, self.s.leases, self.s.until = NET, dhcp.pool(NET), {}, {}
+
+    def tearDown(self):
+        dhcp.holders, system.neighbours = self.old
+
+    def ask(self, kind, mac, wanted='', client='', server='', host=''):
+        opts = [(53, bytes([kind]))] + [(k, ipaddress.IPv4Address(v).packed) for k, v in ((50, wanted), (54, server)) if v] + ([(12, host.encode())] if host else [])
+        m = dhcp.parse(dhcp.message(1, b'abcd', b'\0\0', mac, opts, client))
+        self.assertEqual((m['mac'], m['kind'], m['wanted'], m['client']), (mac, kind, wanted, client))
+        reply = self.s.answer(m)
+        return dhcp.parse(reply) if reply else None
+
+    def get(self, mac, wanted='', host=''):
+        offer = self.ask(dhcp.DISCOVER, mac, wanted)
+        ack = self.ask(dhcp.REQUEST, mac, offer['yours'], server=self.s.net.addr, host=host)
+        self.assertEqual((offer['kind'], ack['kind'], ack['yours']), (dhcp.OFFER, dhcp.ACK, offer['yours']))
+        return ack['yours']
+
+    def test_lease(self):
+        self.assertEqual([str(ip) for ip in self.s.range], ['192.168.1.100', '192.168.1.199'])
+        self.assertEqual(self.get(PHONE, host='iPhone'), '192.168.1.100')
+        self.assertEqual(self.get(TV), '192.168.1.101')
+        self.assertEqual(self.get(PHONE), '192.168.1.100')
+        self.assertEqual(dhcp.Server().leases[PHONE], {'ip': '192.168.1.100', 'host': 'iPhone'})
+        raw = self.s.answer(dhcp.parse(dhcp.message(1, b'abcd', b'\0\0', PHONE, [(53, b'\1')])))
+        o = dhcp.options(raw[240:])
+        self.assertEqual((o[1], o[3], o[6], o[54]), (b'\xff\xff\xff\0', bytes([192, 168, 1, 5]), bytes([192, 168, 1, 5]), bytes([192, 168, 1, 5])))
+        self.assertGreaterEqual(len(raw), 300)
+
+    def test_address_from_the_router_is_kept(self):
+        self.assertEqual(self.get(PHONE, '192.168.1.37'), '192.168.1.37')
+        self.assertEqual(self.ask(dhcp.REQUEST, TV, '192.168.1.38')['kind'], dhcp.ACK)
+        self.assertEqual(self.ask(dhcp.REQUEST, TV, client='192.168.1.38')['kind'], dhcp.ACK)
+        self.assertEqual(self.ask(dhcp.REQUEST, '02:00:00:00:00:03', '192.168.1.38')['kind'], dhcp.NAK)
+
+    def test_never_twice(self):
+        for ip in (NET.addr, NET.router, '192.168.1.255', '10.0.0.3'):
+            self.assertEqual(self.ask(dhcp.REQUEST, TV, ip)['kind'], dhcp.NAK)
+        self.taken = {'192.168.1.100': ROUTER, '192.168.1.44': ROUTER}
+        self.assertEqual(self.get(PHONE, '192.168.1.44'), '192.168.1.101')
+        # An offer that waits for its answer is not made to somebody else.
+        one, two = (self.ask(dhcp.DISCOVER, mac)['yours'] for mac in (TV, '02:00:00:00:00:03'))
+        self.assertEqual((one, two), ('192.168.1.102', '192.168.1.103'))
+        self.assertIsNone(self.ask(dhcp.REQUEST, TV, one, server='192.168.1.1'))
+        self.get(TV)
+        self.assertIsNone(self.ask(dhcp.DECLINE, TV, one))
+        self.assertNotEqual(self.get(TV), one)
+
+    def test_others_come_first(self):
+        """Devices that have an address from the router keep it, awake or not."""
+        self.taken = {'192.168.1.%d' % i: '02:00:00:00:01:%02x' % i for i in range(100, 130)}
+        self.met = {'192.168.1.130': TV, '192.168.1.131': PHONE}
+        self.assertEqual(self.get('02:00:00:00:00:04'), '192.168.1.132')
+        self.assertEqual(self.get('02:00:00:00:01:64'), '192.168.1.100')
+        self.assertEqual(self.get(TV, '192.168.1.130'), '192.168.1.130')
+        self.taken['192.168.1.44'] = ROUTER
+        self.assertEqual(self.get('02:00:00:00:00:05', '192.168.1.44'), '192.168.1.133')
+
+    def test_behind_a_repeater(self):
+        """It answers for the devices behind it, which must not lose their addresses."""
+        one, two = self.get(PHONE), self.get(TV)
+        self.taken = {one: ROUTER, two: ROUTER, '192.168.1.110': ROUTER}
+        class Closed:
+            def recv(self, size):
+                raise OSError
+        self.s.serve(Closed())
+        self.assertEqual(set(self.s.busy), {'192.168.1.110'})
+        self.assertEqual((self.get(PHONE), self.get(TV)), (one, two))
+        self.s.busy[one] = ROUTER, dhcp.time.monotonic() + 99
+        self.assertEqual(self.ask(dhcp.REQUEST, PHONE, client=one)['kind'], dhcp.ACK)
+
+    def test_small_and_full(self):
+        self.s.net = system.Net('eth0', '10.0.0.2', 29, '10.0.0.1', NET.mac, '', [], False)
+        self.s.range = dhcp.pool(self.s.net)
+        macs = ['02:00:00:00:00:%02x' % i for i in range(6)]
+        self.assertEqual({self.get(m) for m in macs[:4]}, {'10.0.0.%d' % i for i in range(3, 7)})
+        self.assertIsNone(self.ask(dhcp.DISCOVER, macs[4]))
+        self.ask(dhcp.RELEASE, macs[1])
+        self.assertEqual(self.get(macs[5]), '10.0.0.4')
+
+    def test_settings(self):
+        self.assertEqual(dhcp.check({'on': True, 'from': '192.168.1.50 ', 'to': '192.168.1.60'}, NET), {'on': True, 'from': '192.168.1.50', 'to': '192.168.1.60'})
+        for a, b in (('192.168.1.60', '192.168.1.50'), ('192.168.2.1', '192.168.2.9'), ('x', ''), ('192.168.1.0', '192.168.1.9')):
+            with self.assertRaises(Failure):
+                dhcp.check({'on': True, 'from': a, 'to': b}, NET)
+        self.assertEqual(dhcp.check({'on': False, 'from': '192.168.2.1', 'to': 'x'}, NET), {'on': False, 'from': '', 'to': ''})
+        for junk in (b'', b'\1\1\6', bytes(300), dhcp.message(1, b'abcd', b'\0\0', PHONE, [])):
+            self.assertIsNone(dhcp.parse(junk))
+
+
+class Backup(unittest.TestCase):
+    def test_round_trip(self):
+        s = store.State()
+        s.add_manual([nodes.parse(link) for link in (REALITY, 'hy2://x@a.com?insecure=1&obfs=salamander&obfs-password=y', 'ss://' + b64('aes-256-gcm:pw') + '@1.2.3.4:8388#SS',
+                                                     'vmess://' + b64(json.dumps({'add': 'a.com', 'port': 443, 'id': UID, 'net': 'ws', 'path': '/x', 'tls': 'tls'})))])
+        s.manual.append(nodes.normalize({'type': 'json', 'json': json.dumps({'protocol': 'vless', 'settings': {'address': 'a.com', 'port': 1}})}))
+        g = s.new_group('https://a.com/sub')
+        s.store_group(g, REALITY.encode())
+        s.choose(g['nodes'][0])
+        s.settings.update(mode='global', failover=True)
+        s.enabled, s.devices, s.dhcp['from'], s.geo = True, {PHONE: {'name': 'A', 'mode': 'direct'}}, '192.168.1.50', 'b'
+        s.pins['a.com:443'] = 'ab' * 32
+        data = json.loads(json.dumps({'qforpi': '9', **store.backup(s)}))
+        new = store.from_backup(data)
+        s.geo = ''
+        self.assertEqual(vars(new), vars(s))
+        for change in ({'groups': [{}]}, {'manual': [{'type': 'vless'}]}, {'manual': 3}, {'settings': {'mode': 'x'}}, {'devices': {'x': {}}}, {'pins': {'a': 'b'}},
+                       {'node': {**s.node, 'id': '"><script>'}}, {'groups': [{**g, 'url': 'file:///etc/passwd'}]}, {'groups': [{**g, 'id': '../x'}]}, {'manual': s.manual + s.manual[:1]}):
+            with self.assertRaises(Failure, msg=str(change)[:80]) as e:
+                store.from_backup({**data, **change})
+            self.assertEqual(e.exception.key, 'badBackup')
+        for junk in (None, [], 'x', 3):
+            with self.assertRaises(Failure):
+                store.from_backup(junk)
 
 
 if __name__ == '__main__':

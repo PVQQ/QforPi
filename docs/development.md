@@ -10,10 +10,12 @@ qforpi/config.py    生成完整的 Xray 配置
 qforpi/geo.py       读 GeoIP 和 Geosite 文件
 qforpi/system.py    网卡、内核参数和 nftables 规则
 qforpi/ra.py        给设备发 IPv6 路由通告
+qforpi/dhcp.py      分配 IP
+qforpi/devices.py   单台设备的设置和流量统计
 qforpi/core.py      启动 Xray，测试节点
 qforpi/fetch.py     下载和 DNS 查询
 qforpi/updates.py   更新订阅、规则和程序
-qforpi/store.py     保存配置
+qforpi/store.py     保存配置，备份和恢复
 qforpi/api.py       管理页的接口
 qforpi/web.py       登录和网页服务
 web/                管理页
@@ -29,7 +31,7 @@ web/                管理页
 python3 -m unittest discover -s tests
 ```
 
-`tests/network.py` 会在本机用网络命名空间搭一个小网络，里面有主路由、两台设备、节点服务器、DNS 和网站，然后真的发数据包过去，看它们从哪里出来。各种协议、分流、IPv6、自动切换，还有程序崩溃以后能不能恢复，都会测到。要用 root 运行，先装好 nftables、iptables、radvd、OpenSSL 和 procps，再准备好 Xray。Xray 会用 `qforpi` 这个用户运行，所以不要放在别人读不到的目录里：
+`tests/network.py` 会在本机用网络命名空间搭一个小网络，里面有主路由、两台设备、节点服务器、DNS 和网站，然后真的发数据包过去，看它们从哪里出来。各种协议、分流、IPv6、自动切换，还有程序崩溃以后能不能恢复，都会测到。要用 root 运行，先装好 nftables、iptables、radvd、udhcpc、OpenSSL 和 procps，再准备好 Xray。Xray 会用 `qforpi` 这个用户运行，所以不要放在别人读不到的目录里：
 
 ```sh
 sudo useradd --system qforpi

@@ -11,7 +11,7 @@ import threading
 import time
 
 from . import HOME, LIB, Failure
-from .store import write_file
+from .files import write_file
 
 WEEKS = 30 * 86400
 AUTH = HOME + '/auth.json'
@@ -157,7 +157,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Only those who are signed in may send much, such as a long list of links. The header
         # keeps other sites from sending requests with the cookie of the user.
         known = self.server.auth.valid(self.token())
-        most = 2 << 20 if known else 4096
+        most = 4 << 20 if known else 4096
         if self.allowed() and self.headers.get('X-QforPi') == '1' and not known and self.path != '/api/login':
             self.close_connection = True
             return self.reply(401, {'error': 'login'})

@@ -8,6 +8,7 @@ from . import Failure, geo, nodes
 # Where Xray listens. The transparent ones are on loopback addresses, so nothing on
 # the network can reach them except through our own rules.
 TPROXY = 19531
+EVERYTHING = 19530      # for devices whose traffic all goes through the node
 RESOLVER = 19532
 PROBE_DNS = 19533
 # An address that only this Pi uses, for DNS over IPv6. The prefix of a home network
@@ -153,8 +154,11 @@ def kernel_ranges(s, geoip):
     return found[4], found[6]
 
 
-def node_outbounds(node, s, pins):
-    """Every way to the node.
+def node_outbounds(node, s, pins, six='', turn=1):
+    """Every way to the node, and the outbound for DNS, which uses the first of them.
+
+    Rules lead to groups instead of outbounds, which have the number of a turn in their
+    names. So new connections can move to another node while others stay where they are.
 
     A connection that dies silently stays in use for as long as clients keep sending,
     until the kernel gives up after about 15 minutes. UDP clients never notice, so
@@ -162,12 +166,30 @@ def node_outbounds(node, s, pins):
     that could survive a short outage."""
     make = lambda tag, timeout=0: nodes.outbound(node, tag, s['quic'], timeout, pins)
     out = [make('proxy')]
+    transport = proxy_dns(s)
     if not nodes.shares_connection(node):
         if s['udp']:
             out.append(make('proxy-udp', 10000))
-        if proxy_dns(s) == 'udp':
+        if transport == 'udp':
             out.append(make('proxy-dns', 10000))
+    far = transport != 'off'
+    dns = {'protocol': 'dns', 'tag': 'dns',
+           'settings': {'rewriteNetwork': 'tcp', 'rewriteAddress': s['remote'] if far else s['local'], 'rewritePort': 53,
+                        'rules': [{'action': 'hijack', 'qType': '1,28' if six == 'proxy' else 1},
+                                  # Mail, services and the like are asked as they are. An HTTPS record
+                                  # could hide the names that the routing needs, so it stays empty.
+                                  {'action': 'direct', 'qType': '2,5,6,15,16,33,35,257'},
+                                  {'action': 'return', 'rCode': 0}]}}
+    if far:
+        dns['streamSettings'] = {'sockopt': {'dialerProxy': 'proxy.%d' % turn}}
+    out.append(dns)
+    for o in out:
+        o['tag'] += '.%d' % turn
     return out
+
+
+def group(tag):
+    return tag.rpartition('.')[0]
 
 
 def tunnel(tag, listen, at=None, **settings):
@@ -185,7 +207,8 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     lan is the IPv4 address that answers DNS, sockets the folder for listeners that
     only this program uses, names the servers of the nodes, and router the resolver
     that knows the names of the home network. six is proxy, block or empty."""
-    tags = {o['tag'] for o in node_outbounds(node, s, pins)}
+    outbounds = node_outbounds(node, s, pins, six)
+    tags = [group(o['tag']) for o in outbounds]
     via_udp = 'proxy-udp' if 'proxy-udp' in tags else 'proxy'
     via_dns = 'proxy-dns' if 'proxy-dns' in tags else 'proxy'
     transport = proxy_dns(s)
@@ -201,23 +224,31 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     if six == 'proxy':
         # Tells whether the server of the node has IPv6.
         inbounds.append(tunnel('check6', sockets + '/check6', address='2606:4700:4700::1111', port=53, network='tcp'))
-    for tag, listen in [('clients', '127.0.0.1')] + ([('clients6', '::1')] if six == 'proxy' else []):
-        c = tunnel(tag, listen, TPROXY, network='tcp,udp' if s['udp'] else 'tcp', followRedirect=True)
-        c['streamSettings'] = {'sockopt': {'tproxy': 'tproxy'}}
-        # Global mode never routes by domain, so it can do without looking.
-        if s['mode'] != 'global' or s['resniff']:
-            c['sniffing'] = {'enabled': True, 'destOverride': ['tls', 'http', 'quic'], 'routeOnly': not s['resniff']}
-        inbounds.append(c)
+    # Where names are looked up at home unless listed, those abroad can lead to a wrong
+    # address. A device that must use the node for everything then has to go by the name.
+    distrust = s['resniff'] or s['mode'] == 'custom' and s['fallback'] == 'direct'
+    for tag, port, look, resniff in (('clients', TPROXY, s['mode'] != 'global' or s['resniff'], s['resniff']),
+                                     ('everything', EVERYTHING, distrust, True)):
+        for name, listen in [(tag, '127.0.0.1')] + ([(tag + '6', '::1')] if six == 'proxy' else []):
+            c = tunnel(name, listen, port, network='tcp,udp' if s['udp'] else 'tcp', followRedirect=True)
+            c['streamSettings'] = {'sockopt': {'tproxy': 'tproxy'}}
+            # Without routing by domain there is no need to look.
+            if look:
+                c['sniffing'] = {'enabled': True, 'destOverride': ['tls', 'http', 'quic'], 'routeOnly': not resniff}
+            inbounds.append(c)
 
     routes = []
 
+    def rule(to, **match):
+        routes.append({'type': 'field', 'balancerTag' if to in tags else 'outboundTag': to, **match})
+
     def send(to, **match):
         if to == 'proxy' and via_udp != 'proxy':
-            routes.append({'type': 'field', 'network': 'udp', 'outboundTag': via_udp, **match})
-        routes.append({'type': 'field', 'network': 'tcp,udp', 'outboundTag': to, **match})
+            rule(via_udp, network='udp', **match)
+        rule(to, network='tcp,udp', **match)
 
     def tag(names, to):
-        routes.append({'type': 'field', 'inboundTag': names, 'outboundTag': to})
+        rule(to, inboundTag=names)
 
     # Lookups that Xray makes itself carry the tag of their resolver. These rules come
     # before any that go by destination.
@@ -226,6 +257,7 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     tag(['check-dns', 'foreign-dns'], via_dns)
     tag(['local-dns'], 'direct')
     routes.append({'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'})
+    send('proxy', inboundTag=['everything', 'everything6'])
 
     both = 'UseIP' if six == 'proxy' else 'UseIPv4'
     home = {'address': router or 'localhost', 'tag': 'local-dns', 'skipFallback': True, 'finalQuery': True,
@@ -268,23 +300,13 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     direct = {'protocol': 'freedom', 'tag': 'direct'}
     if s['resniff']:
         direct['streamSettings'] = {'sockopt': {'domainStrategy': 'UseIP'}}
-    far = transport != 'off'
-    dns = {'protocol': 'dns', 'tag': 'dns',
-           'settings': {'rewriteNetwork': 'tcp', 'rewriteAddress': s['remote'] if far else s['local'], 'rewritePort': 53,
-                        'rules': [{'action': 'hijack', 'qType': '1,28' if six == 'proxy' else 1},
-                                  # Mail, services and the like are asked as they are. An HTTPS record
-                                  # could hide the names that the routing needs, so it stays empty.
-                                  {'action': 'direct', 'qType': '2,5,6,15,16,33,35,257'},
-                                  {'action': 'return', 'rCode': 0}]}}
-    if far:
-        dns['streamSettings'] = {'sockopt': {'dialerProxy': 'proxy'}}
     return {
         'log': {'loglevel': 'none'},
-        'api': {'tag': 'api', 'listen': sockets + '/api', 'services': ['HandlerService']},
+        'api': {'tag': 'api', 'listen': sockets + '/api', 'services': ['HandlerService', 'RoutingService']},
         'dns': {'servers': resolvers, 'queryStrategy': 'UseIP', 'disableFallbackIfMatch': True},
-        'routing': {'domainStrategy': 'AsIs', 'rules': routes},
+        'routing': {'domainStrategy': 'AsIs', 'rules': routes, 'balancers': [{'tag': t, 'selector': [t + '.']} for t in tags]},
         'inbounds': inbounds,
-        'outbounds': node_outbounds(node, s, pins) + [direct, dns],
+        'outbounds': outbounds + [direct],
     }
 
 

@@ -2,7 +2,7 @@
 
 家里有闲着的树莓派，可以拿来当旁路由。把它接到主路由上，运行一条命令，再到网页里填好节点就能用。哪台手机或电脑想走代理，就把那台设备的网关和 DNS 改成树莓派的 IP，Wi-Fi 还连原来的。主路由不用动，其他设备也照常上网。
 
-代理用的是官方的 [Xray-core](https://github.com/XTLS/Xray-core)，能连 VLESS（包括 REALITY）、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、SOCKS5 和 HTTP 节点。默认国内直连，国外走节点，也可以自己加规则。家里有 IPv6 的话会一起接管，不需要另外设置。
+代理用的是官方的 [Xray-core](https://github.com/XTLS/Xray-core)，能连 VLESS（包括 REALITY）、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、SOCKS5 和 HTTP 节点。默认国内直连，国外走节点，也可以自己加规则，或者给某台设备单独指定。家里有 IPv6 的话会一起接管，不需要另外设置。
 
 ## 准备
 
@@ -48,7 +48,9 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QforPi/main/install.sh | sudo 
 | 网关，苹果设备上叫「路由器」 | `192.168.1.5` |
 | DNS | `192.168.1.5` |
 
-不同系统在哪里改，[这里](docs/clients.md)有详细步骤。你家的网段如果不一样，管理页的「设备」页会显示该填什么。
+不同系统在哪里改，[这里](docs/clients.md)有详细步骤。你家的网段如果不一样，管理页的「设备」页会显示该填什么。哪些设备在用、现在多快、今天用了多少流量，也在这一页看。
+
+不想一台台改，可以[让全家都走树莓派](docs/clients.md#不想一台一台改)。
 
 以后哪台设备不想用了，把它的 IP 设置改回自动就行。也可以在管理页关掉「启用 QforPi」，设备还是经过树莓派上网，只是全部直连。
 
@@ -67,7 +69,7 @@ sudo bash /opt/qforpi/install.sh --uninstall --purge     # 卸载，配置也删
 
 卸载前先把设备的 IP 设置改回自动。
 
-所有配置都在 `/etc/qforpi`，要备份就备份这个目录。里面有订阅地址和节点密钥，不要发给别人。
+在「系统」里可以下载备份。树莓派的存储卡坏了，换一张卡重新装好，再从备份恢复就行。备份里有订阅地址和节点密钥，不要发给别人。
 
 ## 安全
 

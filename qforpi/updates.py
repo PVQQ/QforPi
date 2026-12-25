@@ -11,8 +11,8 @@ import threading
 import time
 import zipfile
 
-from . import DATA, REPO, RUN, VERSION, XRAY, Failure, config, core, fetch, geo, nodes, service, system
-from .store import write_file
+from . import DATA, REPO, RUN, VERSION, XRAY, Failure, config, core, geo, nodes, service, system
+from .files import write_file
 
 RULES_URL = 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/'
 FILES = {'geoip.dat': 'geoip-lite.dat', 'geosite.dat': 'geosite.dat'}

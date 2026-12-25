@@ -129,16 +129,24 @@
    </section>
 
    <section id="devices" hidden>
-    <h2 data-t="setup"></h2>
-    <p data-t="setupHint"></p>
-    <div class="row"><span data-t="ownIP"></span><span id="exampleIP"></span></div>
-    <div class="row"><span data-t="mask"></span><code id="mask"></code></div>
-    <div class="row"><span data-t="gateway"></span><code id="gatewayIP"></code></div>
-    <div class="row"><span>DNS</span><code id="dnsIP"></code></div>
-    <p id="setup6"></p>
-    <h2 data-t="using"></h2>
     <div id="deviceRows"></div>
-    <p id="deviceHint" data-t="deviceHint"></p>
+    <p id="deviceHint"></p>
+    <details id="setup">
+     <summary data-t="setup"></summary>
+     <p id="setupHint"></p>
+     <div id="manual">
+      <div class="row"><span data-t="ownIP"></span><span id="exampleIP"></span></div>
+      <div class="row"><span data-t="mask"></span><code id="mask"></code></div>
+      <div class="row"><span data-t="gateway"></span><code id="gatewayIP"></code></div>
+      <div class="row"><span>DNS</span><code id="dnsIP"></code></div>
+     </div>
+     <p id="setup6"></p>
+    </details>
+    <h2 data-t="dhcp"></h2>
+    <label class="row"><span data-t="dhcpOn"></span><input type="checkbox" role="switch" id="dhcpOn"></label>
+    <div id="dhcpWarn" class="result warn" role="status" hidden></div>
+    <p data-t="dhcpHint"></p>
+    <div class="row"><span data-t="dhcpPool"></span><div class="inline range"><input id="dhcpFrom" inputmode="decimal" autocomplete="off" maxlength="15"><span>–</span><input id="dhcpTo" inputmode="decimal" autocomplete="off" maxlength="15"><button id="dhcpSave" data-t="dhcpSave"></button></div></div>
    </section>
 
    <section id="system" hidden>
@@ -151,6 +159,9 @@
     <div class="row"><span data-t="log"></span><div class="inline"><button id="report" data-t="report"></button><button id="download" data-t="download"></button></div></div>
     <p data-t="safeLog"></p>
     <pre id="output" hidden></pre>
+    <h2 data-t="backup"></h2>
+    <div class="row"><span data-t="allSettings"></span><div class="inline"><button id="backup" data-t="backupSave"></button><button id="restore" data-t="backupLoad"></button><input type="file" id="backupFile" accept=".json,application/json" hidden></div></div>
+    <p data-t="backupHint"></p>
     <h2 data-t="changePassword"></h2>
     <form id="passwordForm">
      <input type="text" name="username" autocomplete="username" value="admin" hidden>

@@ -62,6 +62,11 @@ class Net:
     def lan(self):
         return str(ipaddress.ip_interface('%s/%d' % (self.addr, self.prefix)).network)
 
+    @property
+    def near6(self):
+        """The IPv6 networks of the home. A home network always has 64 bits."""
+        return sorted({str(ipaddress.ip_interface(a + '/64').network) for a in self.global6} | {'fe80::/64', config.OWN6 + '/128'})
+
     def key(self):
         """What the rules and the listeners depend on."""
         return self.dev, self.addr, self.prefix, self.router, bool(self.global6), bool(self.routed6 and self.link6)
@@ -98,6 +103,12 @@ def find_net(wanted=''):
         routed6 = False
     return Net(route['dev'], own[0]['local'], own[0]['prefixlen'], route['gateway'], link.get('address', ''),
                link6, global6, routed6), ''
+
+
+def borrowed(net):
+    """Whether the address of the Pi is itself on loan from a DHCP server."""
+    return any(a.get('local') == net.addr and a.get('dynamic') for link in query('ip', '-j', '-4', 'addr', 'show', 'dev', net.dev)
+               for a in link.get('addr_info', []))
 
 
 # ----------------------------------------------------------- kernel settings
@@ -198,13 +209,15 @@ def replace(name, body):
 
 
 def learned(name):
-    """What the base table has put in a set."""
-    found = set()
+    """What the base table has put in one of its sets: {element: bytes}."""
+    found = {}
     for item in (query('nft', '-j', 'list', 'set', 'inet', 'qforpi_base', name) or {}).get('nftables', []):
         for e in item.get('set', {}).get('elem', []):
-            val = e.get('elem', {}).get('val') if isinstance(e, dict) else None
-            if isinstance(val, dict) and val.get('concat'):
-                found.add(tuple(val['concat']))
+            e = e.get('elem', e) if isinstance(e, dict) else {'val': e}
+            val = e.get('val')
+            key = tuple(val['concat']) if isinstance(val, dict) and val.get('concat') else val
+            if isinstance(key, (str, tuple)):
+                found[key] = (e.get('counter') or {}).get('bytes', 0)
     return found
 
 
@@ -231,7 +244,9 @@ def base_rules(net, dns):
     that was opened from outside, as with a forwarded port, shows up here with its second
     packet. It has to keep the address that it was made for, and to stay off the proxy.
 
-    dns answers clients that ask the Pi while the proxy is off."""
+    dns answers clients that ask the Pi while the proxy is off.
+
+    The sets up and down count the bytes of each device, for the page."""
     six = '\n  meta nfproto ipv6 return' if not net.global6 else ''
     inbound = ''
     for version, name, family in (('ipv4', 'in4', 'ip'), ('ipv6', 'in6', 'ip6')):
@@ -260,6 +275,25 @@ def base_rules(net, dns):
   fib daddr type != unicast return
   update @seen { ether saddr . ip saddr }
  }
+ set up { type ether_addr; flags dynamic,timeout; timeout 1d; size 1024; }
+ set down4 { type ipv4_addr; flags dynamic,timeout; timeout 1d; size 1024; }
+ set down6 { type ipv6_addr; flags dynamic,timeout; timeout 1d; size 4096; }
+ chain up {
+  type filter hook prerouting priority mangle - 9; policy accept;
+  iifname != "%(dev)s" return
+  fib daddr type != unicast return
+  ip daddr %(lan)s return
+  ip6 daddr { %(near6)s } return
+  update @up { ether saddr counter }
+ }
+ chain down {
+  type filter hook postrouting priority mangle; policy accept;
+  oifname != "%(dev)s" return
+  ip saddr %(lan)s return
+  ip daddr %(lan)s update @down4 { ip daddr counter }
+  ip6 saddr { %(near6)s } return
+  ip6 daddr { %(near6)s } update @down6 { ip6 daddr counter }
+ }
  set in4 { type ipv4_addr . inet_service . ipv4_addr . inet_service; flags dynamic,timeout; timeout 1d; size 65535; }
  set in6 { type ipv6_addr . inet_service . ipv6_addr . inet_service; flags dynamic,timeout; timeout 1d; size 65535; }
  chain inbound {
@@ -282,7 +316,7 @@ def base_rules(net, dns):
  chain output {
   type filter hook output priority filter; policy accept;
   icmpv6 type nd-redirect drop
- }%(ask)s''' % {'seen': SEEN, 'dev': net.dev, 'lan': net.lan, 'six': six, 'mark': FORWARDED, 'ask': ask, 'inbound': inbound}
+ }%(ask)s''' % {'seen': SEEN, 'dev': net.dev, 'lan': net.lan, 'near6': ', '.join(net.near6), 'six': six, 'mark': FORWARDED, 'ask': ask, 'inbound': inbound}
 
 
 def elements(pairs, version):
@@ -294,11 +328,16 @@ def interval_set(name, kind, items):
     return ' set %s { type %s; flags interval;%s }\n' % (name, kind, ' elements = { %s }' % items if items else '')
 
 
-def proxy_rules(net, s, cn, servers, six, keep_dns=False):
+def macs(found):
+    return '{ %s }' % ', '.join(sorted(found))
+
+
+def proxy_rules(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
     """The rules while the proxy runs. cn holds the ranges that the kernel forwards by
     itself, servers the (address, port) pairs of the nodes. six is empty, block, proxy,
     or node if the server of the node has no IPv6. With keep_dns another program on this
-    Pi goes on answering the queries that are meant for the Pi."""
+    Pi goes on answering the queries that are meant for the Pi. always and never hold the
+    MAC addresses of devices that have a rule of their own."""
     dev = net.dev
     v4 = [(a, p) for a, p in servers if ':' not in a]
     v6 = [(a, p) for a, p in servers if ':' in a]
@@ -308,13 +347,15 @@ def proxy_rules(net, s, cn, servers, six, keep_dns=False):
         out += ' set %s { type %s . inet_service;%s }\n' % (name, kind, ' elements = { %s }' % text if text else '')
     # Private networks, mainland addresses and the servers of the nodes stay away from
     # Xray. The last ones keep a device with a proxy of its own from using two.
+    others = 'ether saddr != %s ' % macs(always) if always else ''
     around = ['ip daddr { %s } return' % ', '.join(config.PRIVATE), 'ip6 daddr { %s } return' % ', '.join(config.PRIVATE6),
-              'ip daddr @cn4 return', 'ip daddr . th dport @nodes4 return']
+              others + 'ip daddr @cn4 return', 'ip daddr . th dport @nodes4 return']
     if six != 'block':
-        around += ['ip6 daddr @cn6 return', 'ip6 daddr . th dport @nodes6 return']
+        around += [others + 'ip6 daddr @cn6 return', 'ip6 daddr . th dport @nodes6 return']
+    free = ['ether saddr %s return' % macs(never)] if never else []
     quic = config.allows_quic(s)
     taken = '{ tcp, udp }' if s['udp'] else 'tcp'
-    lines = ['iifname != "%s" return' % dev]
+    lines = ['iifname != "%s" return' % dev, *free]
     if keep_dns:
         lines.append('fib daddr type local return')
     targets = [('ipv4', 'ip', net.addr)] + ([('ipv6', 'ip6', '[%s]' % config.OWN6)] if six else [])
@@ -327,8 +368,10 @@ def proxy_rules(net, s, cn, servers, six, keep_dns=False):
         'iifname "%s" meta l4proto { tcp, udp } th dport %d ct status & dnat == 0 drop' % (dev, config.RESOLVER)])
 
     families = [('ipv4', 'ip', '127.0.0.1')] + ([('ipv6', 'ip6', '[::1]')] if six == 'proxy' else [])
-    take = ['meta nfproto %s meta l4proto {} tproxy %s to %s:%d meta mark set meta mark | %#x accept'
-            % (version, family, target, config.TPROXY, MARK) for version, family, target in families]
+    take = ['%smeta nfproto %s meta l4proto {} tproxy %s to %s:%d meta mark set meta mark | %#x accept'
+            % (who, version, family, target, port, MARK)
+            for who, port in ([('ether saddr %s ' % macs(always), config.EVERYTHING)] if always else []) + [('', config.TPROXY)]
+            for version, family, target in families]
     # What is refused passes by here and is refused where it would be forwarded, because
     # only there can every kernel send an error back. A TCP connection is ours from its
     # first packet to its last. One that is older than the rules goes to the listener as
@@ -340,6 +383,7 @@ def proxy_rules(net, s, cn, servers, six, keep_dns=False):
         *(t.replace('meta l4proto {}', 'meta l4proto tcp ct mark & %#x == %#x' % (MARK, MARK)) for t in take),
         'meta l4proto tcp ct mark & %#x == %#x drop' % (MARK, MARK),
         'meta mark & %#x != 0 return' % INBOUND,
+        *free,
         'th dport 53 return',
         'fib daddr type != unicast return',
         *around,
@@ -357,8 +401,10 @@ def proxy_rules(net, s, cn, servers, six, keep_dns=False):
                    'meta nfproto ipv6 meta l4proto != tcp reject with icmpv6 type admin-prohibited']
     if not quic:
         refuse.append('udp dport 443 reject with icmpx type port-unreachable')
+    elif always and not s['udp']:
+        refuse.append('ether saddr %s udp dport 443 reject with icmpx type port-unreachable' % macs(always))
     out += chain('forward', 'filter hook forward priority filter - 10', [
-        'iifname != "%s" return' % dev, 'ct direction reply return', *around, *refuse])
+        'iifname != "%s" return' % dev, 'ct direction reply return', *free, *around, *refuse])
     return out
 
 
@@ -369,12 +415,13 @@ def restarting():
         return False
 
 
-def hold_rules(net):
+def hold_rules(net, never=()):
     """While the proxy is about to start, nothing leaves the home network. Otherwise
     devices would connect directly in the meantime, and learn wrong addresses."""
     return chain('hold', 'filter hook prerouting priority mangle', [
         'iifname != "%s" return' % net.dev,
         'meta mark & %#x != 0 return' % INBOUND,
+        *(['ether saddr %s return' % macs(never)] if never else []),
         'meta l4proto { tcp, udp } th dport 53 drop',
         'fib daddr type != unicast return',
         'ip daddr { %s } return' % ', '.join(config.PRIVATE),
@@ -423,7 +470,12 @@ def devices():
     return sorted(learned('seen'), key=lambda p: ipaddress.ip_address(p[1]))
 
 
-def make_way(net, port, on=True):
+def neighbours(net):
+    """Which MAC address each address on the network belongs to."""
+    return {n['dst']: n['lladdr'] for n in query('ip', '-j', 'neigh', 'show', 'dev', net.dev) if n.get('lladdr') and n.get('dst')}
+
+
+def make_way(net, port, on=True, dhcp=False):
     """Docker, ufw and others drop what they do not know. An accept in our own table
     cannot overrule that, so add one to theirs. The comment says what it was made for."""
     mark = 'qforpi-%s-%d' % (net.dev if net else '', port)
@@ -437,6 +489,8 @@ def make_way(net, port, on=True):
         rules = [('FORWARD', ['-i', net.dev, '-o', net.dev]), ('INPUT', ['-i', net.dev, '-m', 'mark', '--mark', '%#x/%#x' % (MARK, MARK)]),
                  ('INPUT', ['-i', net.dev, '-p', 'udp', '--dport', str(config.RESOLVER)]),
                  ('INPUT', ['-i', net.dev, '-p', 'tcp', '-m', 'multiport', '--dports', '%d,%d' % (config.RESOLVER, port)])] if net else []
+        if dhcp and tool == 'iptables':
+            rules.append(('INPUT', ['-i', net.dev, '-p', 'udp', '--dport', '67']))
         for chain in ('FORWARD', 'INPUT'):
             mine = [line for line in lines if line.startswith('-A ' + chain + ' ') and '--comment qforpi' in line.replace('"', '')]
             strict = '-P %s DROP' % chain in lines or any(

@@ -121,8 +121,19 @@ h3 button{font-weight:400;margin-left:12px}
 #attrs .row>textarea{font:13px/1.5 ui-monospace,Monaco,monospace}
 #insecure button{text-decoration:underline;color:inherit}
 #insecure,#statusDetail{margin:12px 0}
-.device{display:flex;justify-content:space-between;gap:12px;padding:11px 15px;border-bottom:1px solid var(--line)}
-.device code:last-child{color:var(--hint)}
+.device{display:grid;gap:3px;padding:11px 15px;border-bottom:1px solid var(--line)}
+.device div{display:flex;align-items:center;gap:12px}
+.device strong{font-weight:600;overflow-wrap:anywhere}
+.device button{font-size:13px}
+.device select{width:auto;margin-left:auto;flex:none}
+.device small{font-size:13px;color:var(--hint);overflow-wrap:anywhere}
+.device small span{display:inline-block;margin-right:16px}
+.device.away strong{color:var(--hint)}
+.range input{text-align:center;padding:6px 4px}
+.range span{flex:none}
+#dhcpWarn{margin:12px 0}
+#message{white-space:pre-line}
+@media(max-width:620px){.device{padding-left:4px;padding-right:4px}.row>.range{flex-wrap:nowrap}}
 .stat button{font-size:14px}
 #devices .row>span:first-child{flex:1}
 #login{box-sizing:border-box;width:min(340px,calc(100vw - 32px));margin:12vh auto 0;padding:32px 28px 24px;background:#fff;border-radius:10px;box-shadow:0 7px 21px #16193420;text-align:center}

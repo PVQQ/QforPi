@@ -1,9 +1,8 @@
 """What the page can ask for. Every action takes and returns plain JSON."""
-import json
 import os
 import time
 
-from . import VERSION, Failure, config, core, fetch, nodes, service, system, updates
+from . import VERSION, Failure, config, core, devices, dhcp, fetch, nodes, service, store, system, updates
 
 
 class Api:
@@ -15,7 +14,7 @@ class Api:
         method = getattr(self, 'do_' + action, None) if isinstance(action, str) and action.isalpha() else None
         if not method:
             raise Failure('settings')
-        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade')
+        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade', 'backup')
         try:
             reply = method(request)
         except Failure as e:
@@ -52,9 +51,36 @@ class Api:
             'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
             'dns': svc.dns, 'ipv6': svc.six if svc.status == 'running' else '', 'ownDNS': svc.own_dns,
             'net': {'dev': net.dev, 'addr': net.addr, 'prefix': net.prefix, 'router': net.router, 'ipv6': bool(net.routed6 and net.global6)} if net else None,
-            'devices': [{'mac': mac, 'ip': ip} for mac, ip in svc.clients], **more}
+            'devices': self.device_rows(state), 'dhcp': {**state.dhcp, 'running': svc.dhcp.running, 'error': svc.dhcp.error, 'other': svc.dhcp.other,
+                                                         'range': self.dhcp_range(state)}, **more}
+
+    def device_rows(self, state):
+        """The devices that use the Pi now, then the others that have a name, a rule of their
+        own, or some traffic today."""
+        svc = self.svc
+        online = {}
+        for mac, ip in svc.clients:
+            online.setdefault(mac, ip)
+        usage, leases = svc.traffic.usage(), svc.dhcp.leases
+        rest = {mac for mac, u in usage.items() if any(u['today'])} | set(state.devices)
+        rows = []
+        for mac in [*online, *sorted(rest - set(online))]:
+            d, u = state.devices.get(mac, {}), usage.get(mac, {})
+            rows.append({'mac': mac, 'ip': online.get(mac) or leases.get(mac, {}).get('ip', ''), 'online': mac in online,
+                         'name': d.get('name', ''), 'host': leases.get(mac, {}).get('host', ''), 'mode': d.get('mode', ''),
+                         **{k: u.get(k, [0, 0]) for k in ('rate', 'today', 'days')}})
+        return rows
+
+    def dhcp_range(self, state):
+        try:
+            return [str(ip) for ip in dhcp.pool(self.svc.net, state.dhcp['from'], state.dhcp['to'])] if self.svc.net else []
+        except Failure:
+            return []
 
     def do_state(self, request):
+        # Until its rules are new, a service that has just started would count twice.
+        if request.get('watch') is True and self.svc.base:
+            self.svc.traffic.sample(self.svc.net, self.svc.clients, service.clock_ready())
         return self.summary()
 
     # Settings
@@ -112,6 +138,91 @@ class Api:
             self.store.save(state)
         self.svc.changed(forget_standby=True)
         return self.summary(state)
+
+    # Devices
+
+    def do_device(self, request):
+        """Name a device, or give it a rule of its own."""
+        mac = request.get('mac')
+        with self.store.lock:
+            state = self.store.read()
+            old = state.devices.get(mac, {}) if isinstance(mac, str) else {}
+            new = {k: request.get(k, old.get(k, '')) for k in ('name', 'mode')}
+            state.devices = devices.check({**state.devices, mac: new})
+            self.store.save(state)
+        if new['mode'] != old.get('mode', ''):
+            self.svc.changed()
+            self.svc.settle()
+        return self.summary(state)
+
+    def do_forgetDevice(self, request):
+        with self.store.lock:
+            state = self.store.read()
+            state.devices.pop(request.get('mac'), None)
+            self.store.save(state)
+        self.svc.traffic.forget(request.get('mac'))
+        self.svc.changed()
+        return self.summary(state)
+
+    def do_dhcp(self, request):
+        net = self.svc.net
+        want = dhcp.check(request, net)
+        if want['on'] and not self.svc.dhcp.running:
+            dhcp.ready(net)
+        with self.store.lock:
+            state = self.store.read()
+            state.dhcp = want
+            self.svc.dhcp.error = ''
+            self.store.save(state)
+        self.svc.changed()
+        for _ in range(60):
+            if self.svc.dhcp.running == want['on'] or self.svc.dhcp.error:
+                break
+            time.sleep(0.1)
+        if want['on'] and self.svc.dhcp.error:
+            with self.store.lock:
+                state = self.store.read()
+                state.dhcp['on'] = False
+                self.store.save(state)
+            raise Failure(self.svc.dhcp.error)
+        return self.summary(state)
+
+    # Backups
+
+    def do_backup(self, request):
+        return {'name': time.strftime('qforpi-%Y%m%d.json'), 'data': {'qforpi': VERSION, **store.backup(self.store.read())}}
+
+    def do_restore(self, request):
+        new = store.from_backup(request.get('data'))
+        new.geo = self.store.read().geo
+        notes = []
+        if new.enabled:
+            complaint = core.refuses(new.node)
+            if complaint:
+                new.enabled = False
+                notes.append(['refusedNode', complaint])
+        try:
+            config.check_categories(new.settings, service.read_rules(new))
+        except Failure as e:
+            # The user may have had other rule files.
+            new.enabled = False
+            notes.append(['restoreRules', e.value])
+        now = self.store.read().dhcp
+        if now['on']:
+            # The home network depends on it, whatever the file says.
+            new.dhcp = now
+        elif new.dhcp['on']:
+            try:
+                dhcp.check(new.dhcp, self.svc.net)
+                dhcp.ready(self.svc.net)
+            except Failure:
+                new.dhcp['on'] = False
+                notes.append(['restoreDHCP', ''])
+        with self.store.lock:
+            new.geo = self.store.read().geo
+            self.store.put(new)
+        self.svc.changed(forget_standby=True)
+        return self.summary(new, notes=notes)
 
     # Nodes and subscriptions
 
@@ -287,6 +398,7 @@ class Api:
                  'ipv6=%s ipv6_rules=%s' % (s['ipv6'], svc.six or 'none'),
                  'network=%s ipv6_router=%s ipv6_global=%s' % (net.dev if net else 'none', bool(net and net.routed6), bool(net and net.global6)),
                  'devices=%d ipv6_told=%d' % (len(svc.clients), len(svc.advertiser.told)),
+                 'device_rules=%d dhcp=%s leases=%d other_dhcp=%s' % (len(state.devices), svc.dhcp.running, len(svc.dhcp.leases), bool(svc.dhcp.other)),
                  'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % ','.join(sorted(system.tables())),
                  'failover=%s standby_in_use=%s failures=%d' % (s['failover'], bool(svc.standby), svc.failures),
                  'fetch=%s nodes_every=%d geo_every=%d hour=%d' % (s['fetch'], s['nodesEvery'], s['geoEvery'], s['hour'])]
@@ -313,5 +425,5 @@ def udp_drops():
         for line in system.read('/proc/net/' + name).splitlines()[1:]:
             f = line.split()
             port = int(f[1].rpartition(':')[2], 16)
-            if port in (config.TPROXY, config.RESOLVER):
+            if port in (config.TPROXY, config.EVERYTHING, config.RESOLVER):
                 yield port, f[-1]

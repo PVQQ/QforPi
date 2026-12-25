@@ -328,7 +328,7 @@ def test_surroundings(w):
     # A connection from before the proxy, and one that somebody opened from outside.
     old = lab.spawn('client', sys.executable, '-c', '''
 import socket,time
-s=socket.create_connection(('%s',2222)); s.settimeout(30); open('%s/up','w').close()
+s=socket.create_connection(('%s',7)); s.settimeout(30); open('%s/up','w').close()
 while True:
     time.sleep(.5)
     try: s.send(b' ')
@@ -435,8 +435,15 @@ def test_failover(w):
     s = p.wait(limit=140, standby=ids['trojan tls'])
     expect('moves to the first node that works', c("web('%s')" % lab.SITE), '^' + lab.NODE)
     lab.ns('inet', 'nft delete table inet cut')
-    long = lab.spawn('client', sys.executable, '-c', "import socket,time\ns=socket.create_connection(('%s',2222));time.sleep(400)" % lab.SITE)
+    long = lab.spawn('client', sys.executable, '-c', '''
+import socket, time
+s = socket.create_connection(('%s', 7), 5)
+while True:
+    s.send(b'x')
+    if not s.recv(10): break
+    time.sleep(0.5)''' % lab.SITE, stderr=-3)
     s = p.wait(limit=400, standby='')
+    time.sleep(4)
     expect('and back without cutting connections', (s['options']['selected'] == ids['vless reality vision'], long.poll()), (True, None))
     long.kill()
     expect('works after that', c("web('%s')" % lab.SITE), '^' + lab.NODE)
@@ -523,6 +530,212 @@ def test_updates(w):
     p.ok('apply', options=p.options(fetch='auto'))
     expect('a name that is gone', p.call('import', source='https://nowhere.example.com/')['error'], 'fetch')
     expect('then the group can go', [g for g in p.ok('deleteGroup', group=gid)['groups']], [])
+
+
+def test_devices(w):
+    """Rules for single devices, and what they use."""
+    p, c = w.panel, w.client
+    mac, second = (lab.ns(s, 'cat /sys/class/net/eth0/address').strip() for s in ('client', 'other'))
+    lab.ns('other', 'ip route replace default via ' + lab.PI)
+    w.use('vless reality vision')
+    both = "web('%s'), web('%s')" % (lab.SITE, lab.MAINLAND)
+    normal, node, wan = '^%s \\S+ %s ' % (lab.NODE, lab.ROUTER_WAN), lab.NODE, lab.ROUTER_WAN
+    expect('both follow the rules', (c(both), c(both, 'other')), re.escape('(') + "'%s \\S+ %s \\S+', '%s \\S+ %s \\S+'" % (node, wan, node, wan))
+    core = lab.ns('pi', 'pgrep -u qforpi xray')
+    p.ok('device', mac=mac, name='Phone', mode='proxy')
+    time.sleep(6)
+    s = p.ok('state')
+    row = next(d for d in s['devices'] if d['mac'] == mac)
+    expect('its row', (row['name'], row['mode'], row['online'], row['ip']), ('Phone', 'proxy', True, lab.CLIENT))
+    expect('always proxy', c(both + ", udp('%s'), udp('%s', 443), lookup('www.baidu.com')" % (lab.MAINLAND, lab.MAINLAND)),
+           '^%s \\S+ %s \\S+ %s refused %s$' % (node, node, node, lab.MAINLAND))
+    expect('the other one is not affected', c(both, 'other'), normal)
+    if w.ipv6:
+        end = time.time() + 40
+        while 'pref high' not in lab.ns('client', 'ip -6 route show default') and time.time() < end:
+            c("web('%s')" % lab.MAINLAND)
+            time.sleep(1)
+        expect('always proxy with IPv6', c("web('%s')" % lab.MAINLAND6), '^%s ' % lab.NODE6)
+    p.apply(mode='custom', fallback='direct')
+    # At home the name leads to a wrong address, so the node has to look it up.
+    expect('by name where addresses may be wrong', c("lookup('www.example.com'), web('%s', host='www.example.com')" % lab.POISON), '^%s %s %s' % (lab.POISON, node, lab.SITE))
+    expect('while others go direct', c("web('%s', host='www.example.com')" % lab.POISON, 'other'), '^%s %s' % (wan, lab.POISON))
+    p.apply(mode='split', fallback='proxy')
+    core = lab.ns('pi', 'pgrep -u qforpi xray')
+    p.ok('device', mac=mac, mode='direct')
+    expect('always direct', c(both + ", udp('%s', 443), lookup('www.example.com')" % lab.SITE), '^%s \\S+ %s \\S+ %s %s$' % (wan, wan, wan, lab.POISON))
+    expect('the other one is still not affected', c(both, 'other'), normal)
+    if w.ipv6:
+        time.sleep(5)
+        expect('direct IPv6 goes to the router', 'pref high' in lab.ns('client', 'ip -6 route show default'), False)
+    open(w.folder + '/run/hold', 'w').close()
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
+    expect('direct during an upgrade, too', (c(both), c("web('%s', timeout=2)" % lab.SITE, 'other')), "'%s \\S+ %s \\S+', 'failed" % (wan, wan))
+    w.start_qforpi()
+    os.unlink(w.folder + '/run/hold')
+    p = w.panel = w.wait_panel()
+    p.wait()
+    expect('kept after a restart', (c(both), c(both, 'other')), re.escape('(') + "'%s \\S+ %s \\S+', '%s \\S+ %s \\S+'" % (wan, wan, node, wan))
+    core = lab.ns('pi', 'pgrep -u qforpi xray')
+    s = p.ok('device', mac=mac, mode='')
+    expect('the name stays', next((d['name'], d['mode']) for d in s['devices'] if d['mac'] == mac), ('Phone', ''))
+    expect('back to the rules without a new start', (c(both), lab.ns('pi', 'pgrep -u qforpi xray') == core), "'%s \\S+ %s .*True" % (node, wan))
+    expect('nonsense is refused', [p.call('device', mac=m, mode=k).get('error') for m, k in (('x', ''), (mac, 'y'), (None, ''))], ['settings'] * 3)
+
+    # What each of them uses
+    use = lambda who, s: next(d['today'] for d in s['devices'] if d['mac'] == who)
+    before = p.ok('state', watch=True)
+    size = 320 * 65536
+    expect('downloads', (c("big('%s'), big('%s')" % (lab.SITE, lab.MAINLAND)), c("big('%s')" % lab.SITE, 'other')),
+           r"^\('%d.. %d..', '%d..'\)$" % ((size // 100,) * 3))
+    time.sleep(2)
+    after = p.ok('state', watch=True)
+    down = [use(who, after)[0] - use(who, before)[0] for who in (mac, second)]
+    expect('are counted for each', [round(n / size, 1) for n in down], [2.0, 1.0])
+    expect('and nothing for others', [d['mac'] for d in after['devices'] if any(d['today']) and d['mac'] not in (mac, second)], [])
+    busy = lab.spawn('client', sys.executable, '-c', lab.CLIENT_CODE.join(['import socket\n', "for _ in range(400): big('%s')" % lab.SITE]))
+    end, rate = time.time() + 20, 0
+    while rate < 100000 and time.time() < end:
+        time.sleep(1.6)
+        rate = next(d['rate'][0] for d in p.ok('state', watch=True)['devices'] if d['mac'] == mac)
+    busy.kill()
+    expect('the speed', rate > 100000, True)
+    if w.ipv6:
+        time.sleep(3)
+        after = p.ok('state', watch=True)
+        c("big('%s')" % lab.SITE6)
+        time.sleep(2)
+        expect('IPv6 counts', round((use(mac, p.ok('state', watch=True))[0] - use(mac, after)[0]) / size, 1), 1.0)
+    w.restart()
+    p = w.panel
+    expect('kept over a restart', use(mac, p.ok('state')) >= use(mac, after), True)
+    s = p.ok('forgetDevice', mac=mac)
+    expect('forgotten', next((d['name'], d['today'][0] < 100000) for d in s['devices'] if d['mac'] == mac), ('', True))
+
+
+def test_dhcp(w):
+    """The Pi hands out addresses."""
+    p, c = w.panel, w.client
+    w.use('vless reality vision')
+    script = w.folder + '/lease'
+    with open(script, 'w') as f:
+        f.write("""#!/bin/sh
+[ "$1" = bound ] || [ "$1" = renew ] || exit 0
+ip addr flush dev $interface
+ip addr add $ip/$mask dev $interface
+ip route replace default via $router
+echo "$ip $mask $router $dns $lease $serverid" > %s/leased
+""" % w.folder)
+    os.chmod(script, 0o755)
+
+    def lease(space='client', *more):
+        lab.ns(space, 'rm -f %s/leased' % w.folder)
+        lab.ns(space, 'udhcpc -i eth0 -n -q -t 4 -T 2 -s %s %s 2>&1' % (script, ' '.join(more)), False)
+        try:
+            with open(w.folder + '/leased') as f:
+                return f.read().strip()
+        except OSError:
+            return ''
+
+    router = lab.spawn('router', sys.executable, '-c', """
+import os, sys, time
+sys.path.insert(0, %r); os.environ['QFORPI_HOME'] = '/nonexistent'
+from qforpi import dhcp, system
+# Like dnsmasq, which looks first whether the address is free
+class Slow(dhcp.Server):
+    def answer(self, m):
+        time.sleep(3.1)
+        return super().answer(m)
+s = Slow(); mac = open('/sys/class/net/br0/address').read().strip()
+s.follow(system.Net('br0', '192.168.1.1', 24, '192.168.1.254', mac, '', [], False), {'on': True, 'from': '', 'to': ''})
+time.sleep(300)""" % os.path.dirname(HERE))
+    for _ in range(60):
+        if ':67 ' in lab.ns('router', 'ss -lnu'):
+            break
+        time.sleep(0.5)
+    time.sleep(3)
+    expect('refused while the router does it', p.call('dhcp', on=True), {'error': 'dhcpOther', 'value': '192.168.1.1'})
+    router.kill()
+    router.wait()
+    lab.ns('pi', 'ip addr change 192.168.1.5/24 dev eth0 valid_lft 1000 preferred_lft 1000')
+    expect('refused with an address on loan', p.call('dhcp', on=True), {'error': 'dhcpDynamic', 'value': lab.PI})
+    lab.ns('pi', 'ip addr change 192.168.1.5/24 dev eth0 valid_lft forever preferred_lft forever')
+    expect('nothing was changed', (p.ok('state')['dhcp']['on'], lease()), (False, ''))
+    expect('bad range', p.call('dhcp', on=True, **{'from': '10.0.0.1', 'to': '10.0.0.9'}), {'error': 'dhcpRange', 'value': ''})
+    lab.ns('pi', 'iptables -P INPUT DROP')
+    lab.ns('pi', 'iptables -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT')
+    lab.ns('pi', 'iptables -A INPUT -i lo -j ACCEPT')
+    w.restart()
+    p = w.panel
+    s = p.ok('dhcp', on=True)
+    expect('runs', (s['dhcp']['on'], s['dhcp']['running'], s['dhcp']['range']), (True, True, ['192.168.1.100', '192.168.1.199']))
+    time.sleep(1)
+    # Somebody has already taken the first address without asking.
+    lab.ns('other', 'ip addr add 192.168.1.100/24 dev eth0')
+    expect('a lease', lease('client', '-x', 'hostname:my-phone'), '^192.168.1.101 (255.255.255.0|24) 192.168.1.5 192.168.1.5 7200 192.168.1.5$')
+    expect('and it works', c("web('%s'), web('%s'), lookup('www.example.com')" % (lab.SITE, lab.MAINLAND)), '^%s \\S+ %s \\S+ %s$' % (lab.NODE, lab.ROUTER_WAN, lab.SITE))
+    time.sleep(6)
+    row = next((d for d in p.ok('state')['devices'] if d['ip'] == '192.168.1.101'), {})
+    expect('known by its name', row.get('host'), 'my-phone')
+    expect('the same address again', lease(), '^192.168.1.101 ')
+    w.restart()
+    p = w.panel
+    expect('even after a restart', lease(), '^192.168.1.101 ')
+    expect('a device that comes from the router keeps its address', lease('other', '-r', '192.168.1.30'), '^192.168.1.30 ')
+    s = p.ok('dhcp', on=False)
+    expect('off again', (s['dhcp']['on'], s['dhcp']['running'], lease()), (False, False, ''))
+    expect('port closed', ':67' in lab.ns('pi', 'ss -lnu'), False)
+
+
+def test_backup(w):
+    """Everything comes back from a file."""
+    p, c = w.panel, w.client
+    mac = lab.ns('client', 'cat /sys/class/net/eth0/address').strip()
+    p.ok('import', source=w.links['trojan tls'], group='manual')
+    s = w.use('vless reality vision', failover=True, direct=lab.SITE)
+    p.ok('device', mac=mac, name='Phone', mode='proxy')
+    file = p.ok('backup')
+    expect('a file', (file['name'], 'geo' in file['data']), r"^\('qforpi-\d{8}.json', False\)$")
+    # A new card
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
+    os.unlink(w.folder + '/home/state.json')
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    expect('empty at first', (p.ok('state')['nodes'], p.ok('state')['enabled']), ([], False))
+    r = p.ok('restore', data=json.loads(json.dumps(file['data'])))
+    p.wait()
+    new = p.ok('state')
+    expect('all is back', ([n['name'] for n in new['nodes']], new['options'] == s['options'], r['notes']), (['trojan tls', 'vless reality vision'], True, []))
+    expect('and works', c("web('%s'), web('%s')" % (lab.SITE, lab.MAINLAND)), '^%s \\S+ %s ' % (lab.NODE, lab.NODE))
+    expect('a damaged file is refused', p.call('restore', data={**file['data'], 'manual': [{'type': 'x'}]}), {'error': 'badBackup', 'value': ''})
+    expect('and changes nothing', len(p.ok('state')['nodes']), 2)
+    data = {**file['data'], 'settings': {**file['data']['settings'], 'proxy': 'geosite:my-own'}, 'dhcp': {'on': True, 'from': '10.0.0.1', 'to': '10.0.0.2'}}
+    r = p.ok('restore', data=data)
+    expect('what does not fit here stays off', (r['notes'], r['enabled'], r['dhcp']['on']), ([['restoreRules', 'geosite:my-own'], ['restoreDHCP', '']], False, False))
+    # Rules that have been downloaded stay in use.
+    os.makedirs(w.folder + '/data/geo-a')
+    for name in ('geoip.dat', 'geosite.dat'):
+        shutil.copy(w.folder + '/rules/' + name, w.folder + '/data/geo-a/' + name)
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
+    state = json.load(open(w.folder + '/home/state.json'))
+    json.dump({**state, 'geo': 'a'}, open(w.folder + '/home/state.json', 'w'))
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    p.ok('restore', data=file['data'])
+    expect('the rules stay', p.ok('state')['customGeo'], True)
+    # A damaged state
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
+    open(w.folder + '/home/state.json', 'w').write('{"groups": 3')
+    w.start_qforpi()
+    p = w.panel = w.wait_panel()
+    expect('damaged', p.ok('state')['broken'], True)
+    expect('repaired by a backup', p.ok('restore', data=file['data'])['broken'], False)
+    p.wait()
+    expect('works again', c("web('%s')" % lab.MAINLAND), '^' + lab.NODE)
 
 
 def test_ipv6(w):

@@ -2,43 +2,18 @@
 import copy
 import json
 import os
+import re
 import secrets
-import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
 
-from . import HOME, Failure, config, nodes
+from . import HOME, Failure, config, devices, nodes
+from .files import write_file
 
 MAX_GROUPS = 16
 MAX_TOTAL = 512
 RESERVED = {'manual', '手动', '手動', 'applied copy', '已应用副本', '已套用副本'}
-
-
-def write_file(path, data, mode=0o600):
-    """Replace a file in one step, so that a power cut leaves the old or the new one."""
-    if isinstance(data, str):
-        data = data.encode('utf8')
-    folder = os.path.dirname(path)
-    try:
-        fd, tmp = tempfile.mkstemp(prefix='.new-', dir=folder)
-        try:
-            with os.fdopen(fd, 'wb') as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(tmp, mode)
-            os.replace(tmp, path)
-        except BaseException:
-            os.unlink(tmp)
-            raise
-        fd = os.open(folder, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        raise Failure('disk') from None
 
 
 class State:
@@ -53,6 +28,8 @@ class State:
         self.geo = data.get('geo') or ''
         self.pins = data.get('pins') or {}
         self.enabled = bool(data.get('enabled'))
+        self.devices = data.get('devices') or {}
+        self.dhcp = {'on': False, 'from': '', 'to': '', **(data.get('dhcp') or {})}
 
     def dump(self):
         return json.dumps(vars(self), ensure_ascii=False)
@@ -199,6 +176,44 @@ class State:
         self.manual.remove(n)
 
 
+def backup(state):
+    """All that the user has set, for a file. The rules can be downloaded again."""
+    return {k: v for k, v in vars(state).items() if k != 'geo'}
+
+
+def from_backup(data):
+    """Read a backup as carefully as everything else that comes from outside."""
+    try:
+        s = State({k: v for k, v in data.items() if k != 'geo'})
+        s.settings = config.check(s.settings)
+        if len(s.groups) > MAX_GROUPS or len(s.all()) > MAX_TOTAL:
+            raise Failure('groupLimit')
+        groups, s.groups = s.groups, []
+        for old in groups:
+            g = s.new_group(old['url'], str(old['name']))
+            g['id'], g['updated'] = old['id'], int(old['updated'])
+            if not re.fullmatch(r'[0-9a-f]{16}', g['id']) or len(old['nodes']) > nodes.MAX_NODES:
+                raise ValueError
+            g['nodes'] = [{**nodes.normalize(n), 'id': n['id']} for n in old['nodes']]
+        s.manual = [{**nodes.normalize(n), 'id': n['id']} for n in s.manual]
+        if s.node:
+            s.node = {**nodes.normalize(s.node), 'id': s.node['id']}
+        ids = [n['id'] for n in s.all()]
+        if not all(isinstance(i, str) and re.fullmatch(r'[0-9a-f:]{8,80}', i) for i in ids + ([s.node['id']] if s.node else [])) or len(set(ids)) != len(ids):
+            raise ValueError
+        if not all(isinstance(k, str) and re.fullmatch(r'[0-9a-f]{64}', v) for k, v in s.pins.items()):
+            raise ValueError
+        s.settings['selected'] = s.node.get('id', '')
+        s.enabled = s.enabled and bool(s.node)
+        s.devices = devices.check(s.devices)
+        s.dhcp = {'on': s.dhcp['on'] is True, 'from': str(s.dhcp['from']), 'to': str(s.dhcp['to'])}
+    except (nodes.Skip, ValueError, TypeError, KeyError, AttributeError):
+        raise Failure('badBackup') from None
+    except Failure as e:
+        raise Failure('badBackup', e.value) from None
+    return s
+
+
 class Store:
     """The state on disk. All changes go through the lock."""
 
@@ -223,6 +238,12 @@ class Store:
         if self.broken:
             # Never replace a file that might still be repaired.
             raise Failure('disk')
+        self.put(state)
+
+    def put(self, state):
+        if self.broken:
+            os.replace(self.path, self.path + '.broken')
+            self.broken = False
         data = state.dump()
         write_file(self.path, data)
         self.data = data

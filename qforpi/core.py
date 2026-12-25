@@ -45,6 +45,7 @@ class Core:
         os.chown(self.dir, uid, -1)
         self.output = collections.deque(maxlen=20)
         self.process = None
+        self.turn, self.spare = 1, []
         try:
             self.config = build(self.dir)
             env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets}
@@ -104,17 +105,28 @@ class Core:
             self.process.stdout.close() if not self.reader.is_alive() else None
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def replace(self, outbounds):
-        """Give the running core another node. Connections that exist stay with the old
-        one until they end."""
-        server = '--server=unix:%s/api' % self.dir
-        tags = [o['tag'] for o in outbounds]
-        for args, data in ((['rmo', server, *tags], None), (['ado', server, 'stdin:'], json.dumps({'outbounds': outbounds}))):
-            p = subprocess.run([XRAY, 'api', *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, timeout=20)
-            if p.returncode:
-                return False
-        return True
+    def ask(self, command, *args, data=None):
+        try:
+            p = subprocess.run([XRAY, 'api', command, '--server=unix:%s/api' % self.dir, *args], input=data,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return p.returncode == 0
+
+    def switch(self, make):
+        """Send new connections to another node. Those that exist stay with the old one
+        until they end, or until the next switch. make returns the outbounds for a turn."""
+        turn, new = self.turn + 1, make(self.turn + 1)
+        tags = [o['tag'] for o in new]
+        now = [t for t in (o['tag'] for o in self.config['outbounds']) if config.group(t)]
+        if [config.group(t) for t in tags] != [config.group(t) for t in now]:
+            return False
+        if self.spare and not self.ask('rmo', *self.spare):
+            return False
+        # Xray closes the connections of an outbound that it removes.
+        self.spare = ['%s.%d' % (config.group(t), self.turn) for t in now]
+        self.turn = turn
+        return self.ask('ado', 'stdin:', data=json.dumps({'outbounds': new})) and all(self.ask('bo', '-b', config.group(t), t) for t in tags)
 
 
 def accepts(n):

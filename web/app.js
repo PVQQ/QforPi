@@ -171,6 +171,13 @@ function feedback(value = '', kind = '') {
   notify('feedback', value, kind);
   if (value && !el('actions').hidden) el('feedback').scrollIntoView({ block: 'nearest' });
 }
+// Hand a file to the browser.
+function keep(name, content, type) {
+  const a = make('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: type + ';charset=utf-8' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
 const complaint = (key, value) => {
   const reasons = { nodes: 'why_' + value, invalidNode: 'why_' + value };
   if (reasons[key] && has(reasons[key])) return t(key) + ' ' + t(reasons[key]);
@@ -231,6 +238,7 @@ function switchTo(name) {
   all('section', n => { n.hidden = n.id !== tab; });
   show('actions', tab === 'general' || tab === 'network');
   lock(busy);
+  if (tab === 'devices' && !busy) { clearTimeout(timer); refresh(); }
 }
 function clearSource() { sourceURL = ''; el('source').value = ''; el('groupName').value = ''; }
 
@@ -372,8 +380,64 @@ function overview() {
   // What happens can fall short of the setting. The network or the node decide.
   text('ipv6Status', t(state.net && !state.net.ipv6 ? 'ipv6None' : o.ipv6 === 'direct' ? 'ipv6Direct'
     : { node: 'ipv6Node', block: 'blocked', proxy: 'taken' }[running ? state.ipv6 : o.ipv6] || 'ipv6None'));
-  text('deviceCount', t('deviceCount').replace('%s', state.devices.length));
+  text('deviceCount', t('deviceCount').replace('%s', state.devices.filter(d => d.online).length));
   el('enabled').checked = on() || state.enabled;
+}
+const size = n => {
+  let i = 0;
+  while (n >= 1000 && i < 4) { n /= 1000; i++; }
+  return (i && n < 100 ? n.toFixed(1) : Math.round(n)) + ' ' + ['B', 'KB', 'MB', 'GB', 'TB'][i];
+};
+const both = (pair, per = '') => '↓ ' + size(pair[0]) + per + ' ↑ ' + size(pair[1]) + per;
+// Rows stay in place, so that a list that is open does not close with every look.
+const deviceRows = new Map();
+function deviceRow(mac) {
+  const row = make('div'), parts = { row };
+  row.className = 'device';
+  const head = make('div', undefined, row);
+  parts.name = make('strong', undefined, head);
+  parts.rename = make('button', t('deviceRename'), head);
+  parts.forget = make('button', t('deviceForget'), head);
+  parts.mode = make('select', undefined, head);
+  for (const [value, key] of [['', 'deviceRules'], ['proxy', 'deviceProxy'], ['direct', 'deviceDirect']]) parts.mode.add(new Option(t(key), value));
+  parts.where = make('small', undefined, row);
+  const use = make('small', undefined, row);
+  for (const k of ['now', 'today', 'days']) parts[k] = make('span', undefined, use);
+  parts.mode.onchange = () => run('device', { mac, mode: parts.mode.value });
+  parts.rename.onclick = () => {
+    const d = state.devices.find(d => d.mac === mac), name = prompt(t('deviceName'), d.name || d.host);
+    if (name !== null) run('device', { mac, name });
+  };
+  parts.forget.onclick = () => { if (confirm(t('deviceForgetConfirm'))) run('forgetDevice', { mac }); };
+  return parts;
+}
+function deviceList() {
+  const box = el('deviceRows');
+  for (const [mac, parts] of deviceRows) if (!state.devices.some(d => d.mac === mac)) { parts.row.remove(); deviceRows.delete(mac); }
+  state.devices.forEach((d, i) => {
+    if (!deviceRows.has(d.mac)) deviceRows.set(d.mac, deviceRow(d.mac));
+    const p = deviceRows.get(d.mac);
+    if (box.children[i] !== p.row) box.insertBefore(p.row, box.children[i] || null);
+    p.name.textContent = d.name || d.host || d.ip || d.mac;
+    p.where.textContent = [d.online ? '' : t('deviceAway'), d.ip, d.mac].filter(Boolean).join(' · ');
+    p.now.textContent = d.online ? both(d.rate, '/s') : ''; p.now.hidden = !d.online;
+    p.today.textContent = t('deviceToday') + ' ' + both(d.today);
+    p.days.textContent = t('deviceDays') + ' ' + both(d.days);
+    p.row.classList.toggle('away', !d.online);
+    p.forget.hidden = d.online;
+    p.mode.setAttribute('aria-label', p.name.textContent);
+    if (document.activeElement !== p.mode) p.mode.value = d.mode;
+  });
+}
+function dhcp(sync) {
+  const d = state.dhcp;
+  if (sync || document.activeElement !== el('dhcpOn')) el('dhcpOn').checked = d.on;
+  for (const [id, key, i] of [['dhcpFrom', 'from', 0], ['dhcpTo', 'to', 1]]) {
+    el(id).placeholder = d.range[i] || '';
+    if (sync) el(id).value = d[key];
+  }
+  const words = d.on && d.error ? complaint(d.error) : d.on && d.other ? t('dhcpAlso').replace('%s', d.other) : '';
+  text('dhcpWarn', words); show('dhcpWarn', !!words);
 }
 function devices() {
   const net = state.net;
@@ -382,13 +446,9 @@ function devices() {
   text('mask', mask + (net ? ' (/' + net.prefix + ')' : ''));
   text('gatewayIP', net ? net.addr : '—'); text('dnsIP', net ? net.addr : '—');
   text('setup6', t(net && net.ipv6 ? 'setup6' : 'setupNo6'));
-  const box = el('deviceRows');
-  box.textContent = '';
-  for (const d of state.devices) {
-    const row = make('div', undefined, box);
-    row.className = 'device';
-    make('code', d.ip, row); make('code', d.mac, row);
-  }
+  text('setupHint', t(state.dhcp.on ? 'setupAuto' : 'setupHint')); show('manual', !state.dhcp.on);
+  text('deviceHint', t(state.devices.length ? 'deviceHint' : 'deviceNone'));
+  deviceList();
 }
 function versions() {
   text('version', 'v' + state.version);
@@ -402,7 +462,7 @@ function paint(next, action) {
   const prior = state?.status;
   if (next.status !== 'starting' || next.options.selected !== switchTarget) switchTarget = '';
   state = next;
-  const sync = ['init', 'apply', 'start'].includes(action);
+  const sync = ['init', 'apply', 'start', 'restore'].includes(action);
   // Updating the rules saves their addresses, and nothing else.
   for (const k of sync ? inputs : ['geo', 'resetGeo'].includes(action) ? ['geositeURL', 'geoipURL'] : []) {
     const n = el(k);
@@ -411,12 +471,13 @@ function paint(next, action) {
   if (action === 'init') {
     el('custom').open = !!(next.options.direct || next.options.proxy);
     el('ownRules').open = !!(next.options.geositeURL || next.options.geoipURL);
+    el('setup').open = !next.devices.length;
   }
   const picker = el('group'), keep = next.group || picker.value || groupOf(next.options.selected) || 'manual';
   picker.textContent = '';
   for (const g of groups()) if (g.id !== 'snapshot') picker.add(new Option(g.name, g.id));
   picker.value = [...picker.options].some(o => o.value === keep) ? keep : 'manual';
-  overview(); devices(); versions();
+  overview(); devices(); dhcp(['init', 'dhcp', 'restore'].includes(action)); versions();
   if (tab === 'nodes' && !el('list').hidden && (action === 'refresh' || (action === 'poll' && prior !== next.status))) rows();
   text('geoState', next.geo.from ? t('ownFiles') + ' · ' + next.geo.from : 'MetaCubeX · ' + t(next.customGeo ? 'downloaded' : 'builtin'));
   for (const [count, id] of [['sites', 'site'], ['ips', 'ip']]) text(id + 'Ver', (next.geo[count] ? next.geo[count] + ' ' + t('categories') + ' · ' : '') + (next.geo[id] || '—'));
@@ -431,6 +492,9 @@ function paint(next, action) {
   if (action === 'saveNode') { switchTo('nodes'); message(t('pickNode')); el('group').value = groupOf(next.focus) || 'manual'; }
   if (action === 'deleteNode') closeEditor();
   if (['geo', 'resetGeo'].includes(action)) message(t('rulesReady'));
+  if (action === 'device') message(t('deviceSaved'));
+  if (action === 'dhcp') message(t(next.dhcp.on ? 'dhcpRuns' : 'dhcpStopped'));
+  if (action === 'restore') message([t('restored'), ...next.notes.map(([key, value]) => complaint(key, value))].join('\n'), next.notes.length > 0);
   if (['apply', 'start', 'stop', 'use'].includes(action)) {
     notify('ms'); notify('dnsMs'); pending = false;
     if (action === 'stop') feedback();
@@ -448,13 +512,13 @@ function paint(next, action) {
 function schedule() {
   clearTimeout(timer);
   const soon = ['waiting', 'starting'].includes(state.status) && attempts++ < 65;
-  timer = setTimeout(() => soon ? run('poll') : refresh(), soon ? 1500 : 10000);
+  timer = setTimeout(() => soon ? run('poll') : refresh(), soon ? 1500 : tab === 'devices' ? 3000 : 10000);
 }
 // Devices, a standby node or a failure can turn up at any time. Unsaved fields stay.
 async function refresh() {
   if (busy || document.hidden) return schedule();
   try {
-    const next = await call('state');
+    const next = await call('state', { watch: tab === 'devices' });
     if (!busy) { attempts = 0; paint(next, 'refresh'); lock(false); }
   } catch (e) { if (e.message === 'login') return; }
   schedule();
@@ -473,6 +537,7 @@ async function run(action, extra = {}) {
     if (result) notify(result, words, 'warn'); else if (applying) feedback(words, 'warn'); else message(words, true);
   };
   if (result) notify(result, t('testing'), 'pending');
+  if (action === 'dhcp' && extra.on) message(t('dhcpChecking'));
   if (applying) { pending = false; feedback(t('saving'), 'pending'); }
   if (state) lock(true);
   let out = false;
@@ -486,12 +551,7 @@ async function run(action, extra = {}) {
     if (action === 'trust') { await call('detail', extra).then(r => editor(r.node, r.manual, r.trusted)); message(t('trusted')); return; }
     if (action === 'report') {
       text('output', next.report); show('output', true);
-      if (extra.download) {
-        const a = make('a');
-        a.href = URL.createObjectURL(new Blob([next.report], { type: 'text/plain;charset=utf-8' }));
-        a.download = 'qforpi-' + Date.now() + '.txt'; a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-      }
+      if (extra.download) keep('qforpi-' + Date.now() + '.txt', next.report, 'text/plain');
       return;
     }
     paint(next, action);
@@ -503,6 +563,7 @@ async function run(action, extra = {}) {
   } finally {
     if (!out && state) {
       el('enabled').checked = on() || state.enabled;
+      devices(); el('dhcpOn').checked = state.dhcp.on;
       if (action === 'init' && upgrading(state.upgrade)) followUpgrade(state.upgrade);
       else { lock(false); schedule(); }
     }
@@ -644,6 +705,29 @@ el('apply').onclick = () => run('apply', { options: getOpts() });
 el('dnsCheck').onclick = () => run('dnsCheck');
 el('report').onclick = () => run('report');
 el('download').onclick = () => run('report', { download: true });
+
+const dhcpWish = on => ({ on, from: el('dhcpFrom').value.trim(), to: el('dhcpTo').value.trim() });
+el('dhcpOn').onchange = () => {
+  const wish = el('dhcpOn').checked;
+  if (confirm(t(wish ? 'dhcpOnConfirm' : 'dhcpOffConfirm'))) run('dhcp', dhcpWish(wish)); else el('dhcpOn').checked = !wish;
+};
+el('dhcpSave').onclick = () => run('dhcp', dhcpWish(state.dhcp.on));
+el('backup').onclick = async () => {
+  message();
+  try {
+    const r = await call('backup');
+    if (r.error) message(complaint(r.error, r.value), true); else keep(r.name, JSON.stringify(r.data), 'application/json');
+  } catch (e) { if (e.message !== 'login') message(t('service'), true); }
+};
+el('restore').onclick = () => { el('backupFile').value = ''; el('backupFile').click(); };
+el('backupFile').onchange = async () => {
+  const file = el('backupFile').files[0];
+  if (!file) return;
+  let data = null;
+  try { if (file.size < 4e6) data = JSON.parse(await file.text()); } catch (e) { /* not a backup */ }
+  if (!data || !data.qforpi) message(t('badBackup'), true);
+  else if (confirm(t('restoreConfirm'))) run('restore', { data });
+};
 
 async function begin() {
   try {

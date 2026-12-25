@@ -174,6 +174,13 @@ def internet(folder, udp_dns=True):
         body = ('%s %s' % (peer, address)).encode()
         c.sendall(b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s' % (len(body), body))
 
+    def echo(c, peer, address, port):
+        while True:
+            data = c.recv(4096)
+            if not data:
+                return
+            c.sendall(data)
+
     def google(c, peer, address, port):
         log.write('google %s\n' % peer)
         with context.wrap_socket(c, server_side=True) as s:
@@ -214,6 +221,7 @@ def internet(folder, udp_dns=True):
 
     six = 'inet6 ' + SITE6 in sh('ip -6 addr show dev lo')
     for a in [SITE, MAINLAND, POISON] + ([SITE6, MAINLAND6] if six else []):
+        tcp(a, 7, echo)
         for port in (80, 443, 2222):
             tcp(a, port, web)
         for port in (443, 5000):
@@ -248,10 +256,10 @@ def client(space, code, timeout=15):
 
 CLIENT_CODE = '''
 def family(a): return socket.AF_INET6 if ':' in a else socket.AF_INET
-def web(a, port=80, timeout=6):
+def web(a, port=80, timeout=6, host=''):
     s = socket.socket(family(a)); s.settimeout(timeout)
     try:
-        s.connect((a, port)); s.sendall(b'GET / HTTP/1.0\\r\\n\\r\\n')
+        s.connect((a, port)); s.sendall(b'GET / HTTP/1.0\\r\\n' + (b'Host: %s\\r\\n' % host.encode() if host else b'') + b'\\r\\n')
         data = b''
         while True:
             part = s.recv(4096)
@@ -262,6 +270,13 @@ def web(a, port=80, timeout=6):
         return data.decode().split('\\r\\n\\r\\n')[1] or 'empty'
     except ConnectionRefusedError: return 'refused'
     except OSError as e: return 'failed %s' % e
+def big(a):
+    s = socket.socket(family(a)); s.settimeout(20); s.connect((a, 80)); s.sendall(b'GET /big HTTP/1.0\\r\\n\\r\\n')
+    n = 0
+    while True:
+        part = s.recv(65536)
+        if not part: return n
+        n += len(part)
 def udp(a, port=5000, timeout=3):
     s = socket.socket(family(a), socket.SOCK_DGRAM); s.settimeout(timeout)
     try:

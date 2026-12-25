@@ -223,8 +223,7 @@ mask	Subnet mask	子网掩码	子網路遮罩
 gateway	Gateway / router	网关 / 路由器	閘道 / 路由器
 setup6	Nothing to do for IPv6. QforPi takes over the IPv6 of a device a few seconds after it starts to use this gateway.	IPv6 不用设置。设备开始使用这个网关几秒后，QforPi 会自动接管它的 IPv6。	IPv6 不用設定。裝置開始使用這個閘道幾秒後，QforPi 會自動接管它的 IPv6。
 setupNo6	This network has no IPv6, so there is nothing else to do.	当前网络没有 IPv6，不用做其他设置。	目前網路沒有 IPv6，不用做其他設定。
-using	Devices using this gateway	正在使用的设备	正在使用的裝置
-deviceHint	Shows devices that sent traffic through the Pi in the last 15 minutes. If yours is missing, check the gateway on it.	显示最近 15 分钟经过本机上网的设备。如果没有看到你的设备，请检查它的网关设置。	顯示最近 15 分鐘經過本機上網的裝置。如果沒有看到你的裝置，請檢查它的閘道設定。
+deviceHint	Devices that went through this Pi in the last 15 minutes come first. A rule applies to a device whatever its IP address is.	最近 15 分钟用过树莓派的设备排在前面。规则跟着设备走，IP 变了也有效。	最近 15 分鐘用過樹莓派的裝置排在前面。規則跟著裝置走，IP 變了也有效。
 safeLog	The report contains versions, states, recent actions and counters. Addresses, node details and browsing history are excluded.	日志包含版本、运行状态、近期操作和计数，不含地址、节点信息或浏览记录。	日誌包含版本、執行狀態、近期操作和計數，不含位址、節點資訊或瀏覽紀錄。
 upgradeNow	Update	升级	升級
 upgradeFound	A new version is available.	有新版本可以升级。	有新版本可以升級。
@@ -288,3 +287,41 @@ p_reserved	Optional, such as 1,2,3	选填，例如 1,2,3	選填，例如 1,2,3
 p_mtu	1280	1280	1280
 p_psk	Optional	选填	選填
 p_json	{"protocol": "vless", "settings": {…}, "streamSettings": {…}}	{"protocol": "vless", "settings": {…}, "streamSettings": {…}}	{"protocol": "vless", "settings": {…}, "streamSettings": {…}}
+deviceRename	Rename	改名	重新命名
+deviceForget	Remove	删除	刪除
+deviceForgetConfirm	Remove the name, the rule and the traffic figures of this device?	删除这台设备的名字、规则和流量记录？	刪除這台裝置的名稱、規則和流量記錄？
+deviceName	Name of this device	给这台设备起个名字	為這台裝置取個名稱
+deviceRules	Follow the rules	按规则	依規則
+deviceProxy	Always proxy	全部走代理	全部走代理
+deviceDirect	Always direct	全部直连	全部直連
+deviceAway	Offline	不在线	離線
+deviceToday	Today	今天	今天
+deviceDays	30 days	30 天	30 天
+deviceNone	No device uses this Pi yet. Set one up as described below.	还没有设备在用。照下面的方法设置一台试试。	還沒有裝置在使用。依下方說明設定一台試試。
+deviceSaved	Saved. New connections use it at once.	已保存，新的连接马上生效。	已儲存，新的連線立即生效。
+setupAuto	This Pi hands out addresses, so leave the IP settings of devices on automatic. Reconnect a device that was connected before.	树莓派正在分配 IP，设备的 IP 设置保持自动就行。之前就连着的设备，断开 Wi-Fi 再连一次。	樹莓派正在分配 IP，裝置的 IP 設定保持自動即可。先前已連線的裝置，請中斷 Wi-Fi 再連一次。
+dhcp	Automatic addresses (DHCP)	自动分配 IP（DHCP）	自動分配 IP（DHCP）
+dhcpOn	Hand out addresses from this Pi	由树莓派分配 IP	由樹莓派分配 IP
+dhcpHint	For routers that cannot hand out another gateway. Every device on the network then uses this Pi without any setup. First give the Pi a fixed address and turn off DHCP on the router.	主路由改不了网关时用。打开后，家里所有设备不用设置就会走树莓派。打开前先给树莓派设好固定 IP，再关掉主路由的 DHCP。	主路由無法改閘道時使用。開啟後，家中所有裝置不用設定就會走樹莓派。開啟前先為樹莓派設好固定 IP，再關閉主路由的 DHCP。
+dhcpPool	Addresses to hand out	分配范围	分配範圍
+dhcpRange	This range does not fit your network.	这个范围和你的网段对不上。	此範圍與你的網段不符。
+dhcpSave	Save	保存	儲存
+dhcpChecking	Looking for another DHCP server…	正在检查网络里有没有别的 DHCP…	正在檢查網路中是否有其他 DHCP…
+dhcpRuns	This Pi hands out addresses now. Reconnect your devices to the Wi-Fi.	树莓派开始分配 IP 了。把设备的 Wi-Fi 断开再连一次就会生效。	樹莓派開始分配 IP 了。將裝置的 Wi-Fi 中斷再連一次即可生效。
+dhcpStopped	Saved. This Pi does not hand out addresses.	已保存，树莓派现在不分配 IP。	已儲存，樹莓派目前不分配 IP。
+dhcpOnConfirm	From now on all devices on this network will use the Pi, and lose their connection while it is off. Go on?	打开后，这个网络里的设备都会走树莓派，树莓派一关机就都断网。继续吗？	開啟後，此網路中的裝置都會走樹莓派，樹莓派一關機就全部斷網。要繼續嗎？
+dhcpOffConfirm	Turn DHCP on the router back on right after this. Devices cannot join the network without it. Go on?	关掉之后要马上到主路由里重新打开 DHCP，不然设备会连不上网。继续吗？	關閉後要立即到主路由重新開啟 DHCP，否則裝置會無法上網。要繼續嗎？
+dhcpDynamic	The address of this Pi comes from the router. Give the Pi a fixed address in its own system first. Address:	树莓派自己的 IP 还是主路由分配的，先在树莓派的系统里设成固定 IP。目前是	樹莓派自己的 IP 仍由主路由分配，請先在樹莓派的系統中設為固定 IP。目前是
+dhcpOther	Another device still hands out addresses. Turn off its DHCP first, then try again. Address:	网络里还有别的设备在分配 IP，先关掉它的 DHCP 再试。它的地址是	網路中仍有其他裝置在分配 IP，請先關閉它的 DHCP 再試。它的位址是
+dhcpAlso	Another device, %s, also hands out addresses. Devices may go around this Pi. Turn off its DHCP.	%s 也在分配 IP，有的设备可能会绕过树莓派。请关掉它的 DHCP。	%s 也在分配 IP，有的裝置可能會繞過樹莓派。請關閉它的 DHCP。
+dhcpBusy	Another program on this Pi already uses port 67, such as DHCP in Pi-hole. Turn that off first.	树莓派上已经有别的 DHCP 程序，比如 Pi-hole 自带的，先把它关掉。	樹莓派上已有其他 DHCP 程式，例如 Pi-hole 內建的，請先關閉。
+backup	Backup	备份	備份
+allSettings	All settings	全部设置	全部設定
+backupSave	Save to a file	下载备份	下載備份
+backupLoad	Restore	从备份恢复	從備份還原
+backupHint	Contains subscriptions, nodes, rules and devices, but not the password of this page. The file is not encrypted, so keep it safe.	里面有订阅、节点、规则和设备设置，不包括管理密码。文件没有加密，不要发给别人。	內含訂閱、節點、規則和裝置設定，不包括管理密碼。檔案沒有加密，請勿傳給別人。
+restoreConfirm	This replaces all current settings. Go on?	现在的设置会全部换成备份里的。继续吗？	目前的設定會全部換成備份中的內容。要繼續嗎？
+restored	The backup has been restored.	已从备份恢复。	已從備份還原。
+restoreRules	The proxy stays off, because the rules here have no category	代理先没有启用，因为现在的规则里没有这个分类：	代理先不啟用，因為目前的規則中沒有這個分類：
+restoreDHCP	DHCP stays off. Turn it on under Devices once the network is ready.	DHCP 先没有打开，网络准备好以后到「设备」页打开。	DHCP 先不開啟，網路準備好後到「裝置」頁開啟。
+badBackup	This file is not a backup of QforPi, or it is damaged.	这个文件不是 QforPi 的备份，或者已经损坏。	此檔案不是 QforPi 的備份，或已損壞。

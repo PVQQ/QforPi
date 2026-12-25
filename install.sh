@@ -114,6 +114,8 @@ restore() {
 # ------------------------------------------------------------------ 卸载
 
 uninstall() {
+    local dhcp=''
+    if grep -q '"dhcp": {"on": true' "$CONF/state.json" 2>/dev/null; then dhcp=1; fi
     systemctl disable --now qforpi.service >/dev/null 2>&1 || true
     if [ -d "$DIR/qforpi" ]; then (cd "$DIR" && python3 -B -m qforpi cleanup --all) || true; fi
     rm -f /etc/systemd/system/qforpi.service /usr/local/bin/qforpi
@@ -122,6 +124,7 @@ uninstall() {
     if [ -n "$purge" ]; then rm -rf "$CONF"; fi
     userdel qforpi >/dev/null 2>&1 || true
     say "已卸载。请把手机和电脑的 IP 设置改回自动（DHCP）。"
+    if [ -n "$dhcp" ]; then warn "之前由树莓派分配 IP。请马上到主路由里重新打开 DHCP，否则设备连不上网"; fi
     if [ -z "$purge" ] && [ -d "$CONF" ]; then say "配置保留在 $CONF，不需要时可以删除。"; fi
 }
 if [ "$action" = uninstall ]; then uninstall; exit 0; fi
