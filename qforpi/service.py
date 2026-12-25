@@ -246,7 +246,7 @@ class Service:
             if not self.base:
                 # Those that the service before this one has seen
                 self.clients = self.devices(net)
-            error = system.renew('qforpi_base', system.base_rules(net, dns))
+            error = system.renew(system.base_rules(net, dns))
             if error:
                 raise Failure('firewall', error.strip()[-300:])
             if not self.base or self.base[0] == base[0]:

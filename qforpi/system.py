@@ -197,10 +197,23 @@ def replace(name, body):
     return nft('table inet %s {}\ndelete table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body))
 
 
-def renew(name, body):
-    """Like replace, but the sets keep what they have learned from the traffic. That fails
-    when another version has made them in another way."""
-    return nft('table inet %s {}\nflush table inet %s\ntable inet %s {\n%s\n}\n' % (name, name, name, body)) and replace(name, body)
+def learned(name):
+    """What the base table has put in a set."""
+    found = set()
+    for item in (query('nft', '-j', 'list', 'set', 'inet', 'qforpi_base', name) or {}).get('nftables', []):
+        for e in item.get('set', {}).get('elem', []):
+            val = e.get('elem', {}).get('val') if isinstance(e, dict) else None
+            if isinstance(val, dict) and val.get('concat'):
+                found.add(tuple(val['concat']))
+    return found
+
+
+def renew(body):
+    """Replace the base table, but keep the connections that were opened from outside."""
+    # nft 0.9.8 cannot flush a table and fill it again in one go, so the sets are copied.
+    keep = ''.join('add element inet qforpi_base %s { %s }\n' % (name, ', '.join(' . '.join(map(str, e)) for e in found))
+                   for name in ('in4', 'in6') for found in [learned(name)] if found)
+    return nft('table inet qforpi_base {}\ndelete table inet qforpi_base\ntable inet qforpi_base {\n%s\n}\n%s' % (body, keep)) and replace('qforpi_base', body)
 
 
 def tables():
@@ -407,14 +420,7 @@ def own_address(on):
 
 def devices():
     """The devices that use the Pi as their gateway: [(MAC, IPv4)]."""
-    found = []
-    for item in (query('nft', '-j', 'list', 'set', 'inet', 'qforpi_base', 'seen') or {}).get('nftables', []):
-        for e in item.get('set', {}).get('elem', []):
-            val = e.get('elem', {}).get('val') if isinstance(e, dict) else None
-            pair = (val or {}).get('concat') if isinstance(val, dict) else None
-            if pair and len(pair) == 2:
-                found.append((pair[0], pair[1]))
-    return sorted(set(found), key=lambda p: ipaddress.ip_address(p[1]))
+    return sorted(learned('seen'), key=lambda p: ipaddress.ip_address(p[1]))
 
 
 def make_way(net, port, on=True):

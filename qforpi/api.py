@@ -49,7 +49,7 @@ class Api:
             'version': VERSION, 'core': core.version(), 'status': svc.status, 'detail': svc.detail,
             'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
             'active': state.node.get('name', ''), 'standby': standby, 'groups': groups, 'nodes': rows,
-            'geo': updates.rules_info(state), 'customGeo': bool(state.geo), 'upgrade': updates.progress(),
+            'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
             'dns': svc.dns, 'ipv6': svc.six if svc.status == 'running' else '', 'ownDNS': svc.own_dns,
             'net': {'dev': net.dev, 'addr': net.addr, 'prefix': net.prefix, 'router': net.router, 'ipv6': bool(net.routed6 and net.global6)} if net else None,
             'devices': [{'mac': mac, 'ip': ip} for mac, ip in svc.clients], **more}
