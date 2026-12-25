@@ -439,32 +439,107 @@ class Devices(unittest.TestCase):
         first = own.index('ether saddr { %s } meta nfproto ipv4 meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:%d' % (PHONE, config.EVERYTHING))
         self.assertLess(first, own.index(' meta nfproto ipv4 meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:%d' % config.TPROXY))
 
+    def traffic(self):
+        """A pretended kernel, and a function that looks at it."""
+        counters, clock, kernel = {'up': {}, 'down4': {}, 'down6': {}}, [1000.0], types.SimpleNamespace(table=5)
+        for target, name, new in ((system, 'learned', lambda name: dict(counters[name])), (system, 'neighbours', lambda net: {'2001:db8::9': TV}),
+                                  (system, 'base_table', lambda: kernel.table), (devices.time, 'monotonic', lambda: clock[0])):
+            self.addCleanup(setattr, target, name, getattr(target, name))
+            setattr(target, name, new)
+        for path in (folder + '/traffic.json', folder + '/quick/traffic.json'):
+            if os.path.exists(path):
+                os.unlink(path)
+        os.makedirs(folder + '/quick', exist_ok=True)
+        self.addCleanup(setattr, devices, 'RUN', devices.RUN)
+        devices.RUN = folder + '/quick'
+
+        def look(t, up, down4, down6=None, **more):
+            counters.update(up=up, down4=down4, down6=down6 or {})
+            clock[0] += 10
+            t.sample(NET, [(PHONE, '192.168.1.20')], **more)
+            return t.usage()
+        return kernel, look
+
     def test_traffic(self):
-        t, counters, clock = devices.Traffic(), {'up': {}, 'down4': {}, 'down6': {}}, [100.0]
-        old = system.learned, system.neighbours, devices.time.monotonic
-        system.learned = lambda name: dict(counters[name])
-        system.neighbours = lambda net: {'2001:db8::9': TV}
-        devices.time.monotonic = lambda: clock[0]
-        try:
-            def look(up, down4, down6=None):
-                counters.update(up=up, down4=down4, down6=down6 or {})
-                clock[0] += 10
-                t.sample(NET, [(PHONE, '192.168.1.20')])
-                return t.usage()
-            look({PHONE: 1000, ROUTER: 9999}, {'192.168.1.20': 50000})
-            u = look({PHONE: 2000, ROUTER: 99999}, {'192.168.1.20': 150000}, {'2001:db8::9': 700})
-            self.assertEqual(u, {PHONE: {'rate': [10000, 100], 'today': [150000, 2000], 'days': [150000, 2000]}})
-            # Rules made anew count from zero.
-            self.assertEqual(look({PHONE: 500}, {})[PHONE], {'rate': [0, 50], 'today': [150000, 2500], 'days': [150000, 2500]})
-            t.save()
-            self.assertEqual(devices.Traffic().usage()[PHONE]['days'], [150000, 2500])
-            t.forget(PHONE)
-            self.assertEqual(t.usage(), {})
-            t.days = {'2020-01-%02d' % d: {PHONE: [1, 1]} for d in range(1, 31)}
-            look({PHONE: 600}, {})
-            self.assertEqual(len(t.days), devices.DAYS)
-        finally:
-            system.learned, system.neighbours, devices.time.monotonic = old
+        kernel, look = self.traffic()
+        t = devices.Traffic()
+        kernel.table = None
+        look(t, {}, {})
+        kernel.table = 5
+        look(t, {PHONE: 1000, ROUTER: 9999}, {'192.168.1.20': 50000})
+        u = look(t, {PHONE: 2000, ROUTER: 99999}, {'192.168.1.20': 150000}, {'2001:db8::9': 700})
+        self.assertEqual(u, {PHONE: {'rate': [10000, 100], 'today': [150000, 2000], 'days': [150000, 2000]}})
+        # Rules made anew count from zero, even if more has passed by the next look.
+        kernel.table = 6
+        self.assertEqual(look(t, {PHONE: 2500}, {})[PHONE], {'rate': [0, 250], 'today': [150000, 4500], 'days': [150000, 4500]})
+        t.forget(PHONE)
+        self.assertEqual(t.usage(), {})
+
+    def test_traffic_is_counted_once(self):
+        kernel, look = self.traffic()
+        t = devices.Traffic()
+        # The version before this one has left its counters, but not what it has read of them.
+        self.assertEqual(look(t, {PHONE: 1000}, {}), {})
+        self.assertEqual(look(t, {PHONE: 1500}, {})[PHONE]['days'], [0, 500])
+        # A new start with the same rules, once in order and once after a crash
+        t.save()
+        self.assertEqual(look(devices.Traffic(), {PHONE: 1500}, {})[PHONE]['days'], [0, 500])
+        t = devices.Traffic()
+        self.assertEqual(look(t, {PHONE: 1800}, {})[PHONE]['days'], [0, 800])
+        self.assertEqual(look(devices.Traffic(), {PHONE: 2000}, {})[PHONE]['days'], [0, 1000])
+        # The rules are new as well, or the Pi has been started again
+        kernel.table = 9
+        self.assertEqual(look(devices.Traffic(), {PHONE: 5000}, {})[PHONE]['days'], [0, 6000])
+        os.unlink(folder + '/quick/traffic.json')
+        self.assertEqual(devices.Traffic().usage()[PHONE]['days'], [0, 500])
+        # Another version has written the file in between.
+        t = devices.Traffic()
+        look(t, {PHONE: 5000}, {})
+        look(t, {PHONE: 5100}, {})
+        with open(folder + '/traffic.json', 'w') as f:
+            json.dump({devices.day(): {PHONE: [0, 7000]}}, f)
+        os.utime(folder + '/traffic.json', (1, 1))
+        self.assertEqual(look(devices.Traffic(), {PHONE: 6000}, {})[PHONE]['days'], [0, 7000])
+
+    def test_traffic_of_30_days(self):
+        kernel, look = self.traffic()
+        t = devices.Traffic()
+        t.table = 5
+        t.days = {devices.day(ago): {PHONE: [1, 1]} for ago in (400, 60, 30, 29, 1, 0, -300)}
+        self.assertEqual(t.usage()[PHONE]['days'][0], 3)        # the last of them is in the future
+        self.assertEqual(look(t, {PHONE: 100}, {})[PHONE]['days'], [3, 103])
+        # What passes before the clock is right belongs to the day on which it is.
+        self.assertEqual(look(t, {PHONE: 150}, {}, dated=False)[PHONE]['days'], [3, 103])
+        self.assertEqual(look(devices.Traffic(), {PHONE: 170}, {}, dated=False)[PHONE]['days'], [3, 103])
+        self.assertEqual(look(devices.Traffic(), {PHONE: 170}, {})[PHONE]['today'], [1, 171])
+
+    def test_traffic_with_a_wrong_clock(self):
+        kernel, look = self.traffic()
+        t, real = devices.Traffic(), time.time()
+        t.table = 5
+        month = {devices.day(ago): {PHONE: [1, 1]} for ago in range(30)}
+        t.days = dict(month)
+        self.addCleanup(setattr, devices.time, 'localtime', time.localtime)
+        localtime = time.localtime
+        for shift in (-200, 400):
+            devices.time.localtime = lambda sec=None, shift=shift: localtime(real + shift * 86400 if sec is None else sec)
+            look(t, {PHONE: 1000 + shift}, {})
+        devices.time.localtime = localtime
+        # Nothing that was right is gone. In the end only the newest are kept.
+        self.assertEqual({d: v for d, v in t.days.items() if d in month}, month)
+        self.assertEqual(t.usage()[PHONE]['days'], [30, 30])
+        t.days.update({'2019-%02d-%02d' % (m, d): {} for m in (1, 2) for d in range(1, 29)})
+        look(t, {PHONE: 5000}, {})
+        self.assertEqual((len(t.days), set(month) <= set(t.days)), (devices.KEEP, True))
+
+    def test_days_around_a_change_of_the_clock(self):
+        old = os.environ.get('TZ')
+        self.addCleanup(lambda: (os.environ.pop('TZ') if old is None else os.environ.update(TZ=old), time.tzset()))
+        os.environ['TZ'] = 'Europe/Berlin'
+        time.tzset()
+        found = [devices.day(ago) for ago in range(400)]
+        self.assertEqual(len(set(found)), 400)
+        self.assertEqual(found, sorted(found, reverse=True))
 
 
 class DHCP(unittest.TestCase):
