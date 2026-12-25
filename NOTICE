@@ -1,4 +1,4 @@
-QPi is distributed under GPL-3.0, see LICENSE. The page and parts of the routing
+QforPi is distributed under GPL-3.0, see LICENSE. The page and parts of the routing
 logic come from Q Lite (GPL-3.0), https://github.com/PVQQ/QLite
 
 The installer downloads these separate works, which are not part of this repository:

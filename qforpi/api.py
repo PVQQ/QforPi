@@ -278,7 +278,7 @@ class Api:
         s, net = state.settings, svc.net
         o = os.uname()
         system_name = dict(line.split('=', 1) for line in system.read('/etc/os-release').splitlines() if '=' in line)
-        lines = ['QPi %s / Xray-core %s' % (VERSION, core.version()), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        lines = ['QforPi %s / Xray-core %s' % (VERSION, core.version()), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                  'model=%s' % (system.read('/proc/device-tree/model').strip('\0') or 'unknown'),
                  'system=%s kernel=%s machine=%s' % (system_name.get('PRETTY_NAME', '').strip('"'), o.release, o.machine),
                  'state=%s mode=%s udp=%s quic=%s' % (svc.status, s['mode'], s['udp'], config.allows_quic(s)),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# QPi：把树莓派变成旁路由。用法见 https://github.com/PVQQ/QPi
+# QforPi：把树莓派变成旁路由。用法见 https://github.com/PVQQ/QforPi
 # 大括号让 bash 读完整个脚本再执行，下载到一半的脚本不会运行。
 {
 set -euo pipefail
@@ -7,9 +7,9 @@ umask 022
 export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-REPO=PVQQ/QPi
-DIR=/opt/qpi
-CONF=/etc/qpi
+REPO=PVQQ/QforPi
+DIR=/opt/qforpi
+CONF=/etc/qforpi
 RULES=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
 XRAY=https://github.com/XTLS/Xray-core/releases
 # 测试过的版本。查不到最新版，或最新版不兼容时使用。
@@ -19,7 +19,7 @@ say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m注意：\033[0m%s\n' "$*" >&2; }
 told=''
 die() { printf '\033[1;31m安装失败：\033[0m%s\n' "$*" >&2; told=1; exit 1; }
-report() { if [ -n "${QPI_STATUS:-}" ]; then echo "$1" >"$QPI_STATUS"; fi; }
+report() { if [ -n "${QFORPI_STATUS:-}" ]; then echo "$1" >"$QFORPI_STATUS"; fi; }
 
 usage() {
     cat <<'T'
@@ -60,12 +60,12 @@ case "$iface" in *[!a-zA-Z0-9._-]*) die "网卡名不对：$iface";; esac
 [ "$(id -u)" = 0 ] || die "需要 root 权限，请在命令前加 sudo"
 
 if [ "$action" != check ]; then
-    exec 9>/run/qpi-install.lock
+    exec 9>/run/qforpi-install.lock
     flock -n 9 || die "另一个安装或升级正在进行，请等它完成"
 fi
 
-parts='qpi web bin rules systemd VERSION LICENSE NOTICE install.sh'
-work=$(mktemp -d /var/tmp/qpi-install.XXXXXX)
+parts='qforpi web bin rules systemd VERSION LICENSE NOTICE install.sh'
+work=$(mktemp -d /var/tmp/qforpi-install.XXXXXX)
 swapping='' fresh='' had=''
 finish() {
     local code=$?
@@ -73,8 +73,8 @@ finish() {
     trap - EXIT
     set +e
     if [ -n "$swapping" ]; then restore; fi
-    rm -rf "$work" "$DIR/new" /run/qpi/hold
-    case "$clean" in /var/tmp/qpi-upgrade-*) rm -rf "$clean";; esac
+    rm -rf "$work" "$DIR/new" /run/qforpi/hold
+    case "$clean" in /var/tmp/qforpi-upgrade-*) rm -rf "$clean";; esac
     if [ "$code" != 0 ]; then
         report upgradeFailed
         if [ -z "$told" ]; then warn "安装没有完成，请根据上面的提示处理后再运行一次"; fi
@@ -87,26 +87,26 @@ trap 'exit 1' HUP INT TERM
 # 中途出错时，换回原来的程序和设置。
 restore() {
     if [ -n "$had" ]; then warn "正在换回原来的版本，请稍等"; fi
-    rm -f /run/qpi/hold
-    systemctl stop qpi.service >/dev/null 2>&1
+    rm -f /run/qforpi/hold
+    systemctl stop qforpi.service >/dev/null 2>&1
     # 这个密码还没有显示过。
     if [ -n "$fresh" ]; then rm -f "$CONF/auth.json"; fi
-    if [ -n "$had" ] && [ -d "$DIR/old/qpi" ]; then
+    if [ -n "$had" ] && [ -d "$DIR/old/qforpi" ]; then
         for part in $parts; do
             if [ -e "$DIR/old/$part" ]; then rm -rf "${DIR:?}/$part"; mv "$DIR/old/$part" "$DIR/"; fi
         done
         rm -rf "$DIR/old"
-        if [ -f "$work/qpi.conf" ]; then cp "$work/qpi.conf" "$CONF/qpi.conf"; else rm -f "$CONF/qpi.conf"; fi
-        if [ -f "$DIR/systemd/qpi.service" ]; then cp "$DIR/systemd/qpi.service" /etc/systemd/system/qpi.service; fi
+        if [ -f "$work/qforpi.conf" ]; then cp "$work/qforpi.conf" "$CONF/qforpi.conf"; else rm -f "$CONF/qforpi.conf"; fi
+        if [ -f "$DIR/systemd/qforpi.service" ]; then cp "$DIR/systemd/qforpi.service" /etc/systemd/system/qforpi.service; fi
         systemctl daemon-reload
-        systemctl restart qpi.service
+        systemctl restart qforpi.service
         warn "已换回原来的版本和设置"
     elif [ -n "$had" ]; then
-        systemctl restart qpi.service >/dev/null 2>&1
+        systemctl restart qforpi.service >/dev/null 2>&1
     else
         # 第一次安装没有成功，不留下半成品。
-        systemctl disable qpi.service >/dev/null 2>&1
-        rm -rf "$DIR" /etc/systemd/system/qpi.service /usr/local/bin/qpi
+        systemctl disable qforpi.service >/dev/null 2>&1
+        rm -rf "$DIR" /etc/systemd/system/qforpi.service /usr/local/bin/qforpi
         systemctl daemon-reload
     fi
 }
@@ -114,13 +114,13 @@ restore() {
 # ------------------------------------------------------------------ 卸载
 
 uninstall() {
-    systemctl disable --now qpi.service >/dev/null 2>&1 || true
-    if [ -d "$DIR/qpi" ]; then (cd "$DIR" && python3 -B -m qpi cleanup --all) || true; fi
-    rm -f /etc/systemd/system/qpi.service /usr/local/bin/qpi
+    systemctl disable --now qforpi.service >/dev/null 2>&1 || true
+    if [ -d "$DIR/qforpi" ]; then (cd "$DIR" && python3 -B -m qforpi cleanup --all) || true; fi
+    rm -f /etc/systemd/system/qforpi.service /usr/local/bin/qforpi
     systemctl daemon-reload
-    rm -rf "$DIR" /run/qpi /var/lib/qpi
+    rm -rf "$DIR" /run/qforpi /var/lib/qforpi
     if [ -n "$purge" ]; then rm -rf "$CONF"; fi
-    userdel qpi >/dev/null 2>&1 || true
+    userdel qforpi >/dev/null 2>&1 || true
     say "已卸载。请把手机和电脑的 IP 设置改回自动（DHCP）。"
     if [ -z "$purge" ] && [ -d "$CONF" ]; then say "配置保留在 $CONF，不需要时可以删除。"; fi
 }
@@ -166,15 +166,15 @@ fi
 # 用一张马上删除的表，试一遍要用到的内核功能。
 kernel_works() {
     nft -f - 2>/dev/null <<'N' || return 1
-table inet qpi_try {
+table inet qforpi_try {
     set s { type ether_addr . ipv4_addr; flags dynamic,timeout; timeout 1s; }
-    chain a { type filter hook prerouting priority mangle; iifname "qpi-none" fib daddr type local meta l4proto tcp tproxy ip to 127.0.0.1:1 accept; }
-    chain b { type nat hook postrouting priority srcnat; oifname "qpi-none" masquerade; }
-    chain c { type nat hook prerouting priority dstnat; iifname "qpi-none" udp dport 53 dnat ip to 127.0.0.1:1; }
-    chain d { type filter hook forward priority filter; iifname "qpi-none" ct mark 1 reject with icmpx type port-unreachable; }
+    chain a { type filter hook prerouting priority mangle; iifname "qforpi-none" fib daddr type local meta l4proto tcp tproxy ip to 127.0.0.1:1 accept; }
+    chain b { type nat hook postrouting priority srcnat; oifname "qforpi-none" masquerade; }
+    chain c { type nat hook prerouting priority dstnat; iifname "qforpi-none" udp dport 53 dnat ip to 127.0.0.1:1; }
+    chain d { type filter hook forward priority filter; iifname "qforpi-none" ct mark 1 reject with icmpx type port-unreachable; }
 }
 N
-    nft delete table inet qpi_try
+    nft delete table inet qforpi_try
 }
 if command -v nft >/dev/null && ! kernel_works; then
     if [ "$action" != check ] && [ "$ID" = ubuntu ]; then
@@ -190,10 +190,10 @@ if systemctl is-active --quiet firewalld 2>/dev/null; then
     warn "检测到 firewalld，它会拦截设备的流量。请先停用：sudo systemctl disable --now firewalld"
 fi
 # 端口被别的程序占用时，先说清楚，不要等到换完程序。
-old_port=$(sed -n 's/^PORT=//p' "$CONF/qpi.conf" 2>/dev/null || true)
+old_port=$(sed -n 's/^PORT=//p' "$CONF/qforpi.conf" 2>/dev/null || true)
 port=${port:-${old_port:-8866}}
 if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then die "端口不对：$port"; fi
-is_ours() { curl -fsSI --noproxy '*' --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -qi '^server: qpi'; }
+is_ours() { curl -fsSI --noproxy '*' --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -qi '^server: qforpi'; }
 if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && ! is_ours; then
     die "端口 $port 已被其他程序占用，请加上 --port 换一个，例如 --port 9000"
 fi
@@ -205,14 +205,14 @@ get() { curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 -o "$2" "$mirr
 sum_of() { sha256sum "$1" | cut -d' ' -f1; }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]:-/nonexistent}")" 2>/dev/null && pwd || true)
-if [ -n "$here" ] && [ -f "$here/qpi/__main__.py" ] && [ -f "$here/VERSION" ]; then
+if [ -n "$here" ] && [ -f "$here/qforpi/__main__.py" ] && [ -f "$here/VERSION" ]; then
     source=$here
 else
-    say "下载 QPi"
-    get "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" "$work/qpi.tgz" ||
+    say "下载 QforPi"
+    get "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" "$work/qforpi.tgz" ||
         die "无法从 GitHub 下载。可以用 --proxy 指定代理，或用 --mirror 指定加速地址"
     mkdir "$work/source"
-    tar xzf "$work/qpi.tgz" -C "$work/source" --strip-components 1
+    tar xzf "$work/qforpi.tgz" -C "$work/source" --strip-components 1
     source=$work/source
 fi
 version=$(cat "$source/VERSION")
@@ -242,9 +242,9 @@ else
     cp -r "$DIR/rules" "$work/rules"
 fi
 
-if ! id qpi >/dev/null 2>&1; then useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qpi; fi
-# 让这个版本的 QPi 试一遍 Xray 是否接受它写的配置。
-suits() { (chmod 755 "$work" && cd "$source" && QPI_XRAY=$1 QPI_RULES=$work/rules python3 -B -m qpi selftest) 2>"$work/why"; }
+if ! id qforpi >/dev/null 2>&1; then useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qforpi; fi
+# 让这个版本的 QforPi 试一遍 Xray 是否接受它写的配置。
+suits() { (chmod 755 "$work" && cd "$source" && QFORPI_XRAY=$1 QFORPI_RULES=$work/rules python3 -B -m qforpi selftest) 2>"$work/why"; }
 
 # 成功时把程序放在 $work/xray。
 fetch_xray() {
@@ -256,7 +256,7 @@ fetch_xray() {
     [ "$(sum_of "$work/xray.zip")" = "$want" ] || { warn "Xray 校验失败"; return 1; }
     python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("xray", sys.argv[2])' "$work/xray.zip" "$work" || return 1
     chmod 755 "$work/xray"
-    suits "$work/xray" || { warn "Xray v$tag 不适用于这个版本的 QPi：$(tail -n1 "$work/why")"; rm -f "$work/xray"; return 1; }
+    suits "$work/xray" || { warn "Xray v$tag 不适用于这个版本的 QforPi：$(tail -n1 "$work/why")"; rm -f "$work/xray"; return 1; }
 }
 have=$("$DIR/bin/xray" version 2>/dev/null | awk 'NR == 1 {print $2}' || true)
 if [ -n "$keep" ] && [ -n "$have" ] && suits "$DIR/bin/xray"; then
@@ -282,13 +282,13 @@ fi
 
 # ------------------------------------------------------------------ 安装
 
-say "安装 QPi v$version"
+say "安装 QforPi v$version"
 mkdir -p "$DIR" "$CONF"
 chmod 700 "$CONF"
 new=$DIR/new
 rm -rf "$new"
 mkdir "$new"
-cp -r "$source/qpi" "$source/web" "$source/systemd" "$new/"
+cp -r "$source/qforpi" "$source/web" "$source/systemd" "$new/"
 cp "$source/VERSION" "$source/LICENSE" "$source/NOTICE" "$source/install.sh" "$new/"
 find "$new" -name __pycache__ -prune -exec rm -rf {} +
 mkdir "$new/bin" "$new/rules"
@@ -296,7 +296,7 @@ if [ -x "$work/xray" ]; then mv "$work/xray" "$new/bin/xray"; else cp -p "$DIR/b
 cp "$work/rules/"* "$new/rules/"
 if [ ! -s "$new/rules/geo.json" ]; then
     (cd "$new" && python3 -B -c '
-from qpi import updates
+from qforpi import updates
 import json
 files = {n: open("rules/" + n, "rb").read() for n in updates.FILES}
 json.dump(updates.describe(files), open("rules/geo.json", "w"))') || die "分流规则无法读取"
@@ -305,11 +305,11 @@ chown -R root:root "$new"
 chmod -R u=rwX,go=rX "$new"
 
 # 从这里到新版本启动，设备的流量会等待，不会直连。出错时由 restore 恢复。
-if [ -f "$CONF/qpi.conf" ]; then cp "$CONF/qpi.conf" "$work/qpi.conf"; fi
-if [ -d "$DIR/qpi" ]; then had=1; fi
+if [ -f "$CONF/qforpi.conf" ]; then cp "$CONF/qforpi.conf" "$work/qforpi.conf"; fi
+if [ -d "$DIR/qforpi" ]; then had=1; fi
 swapping=1
-if [ -d /run/qpi ]; then touch /run/qpi/hold; fi
-systemctl stop qpi.service >/dev/null 2>&1 || true
+if [ -d /run/qforpi ]; then touch /run/qforpi/hold; fi
+systemctl stop qforpi.service >/dev/null 2>&1 || true
 rm -rf "$DIR/old"
 mkdir "$DIR/old"
 for part in $parts; do
@@ -320,37 +320,37 @@ rmdir "$new"
 sync
 
 set_option() {
-    touch "$CONF/qpi.conf"
-    sed -i "/^$1=/d" "$CONF/qpi.conf"
-    if [ -n "$2" ]; then echo "$1=$2" >>"$CONF/qpi.conf"; fi
+    touch "$CONF/qforpi.conf"
+    sed -i "/^$1=/d" "$CONF/qforpi.conf"
+    if [ -n "$2" ]; then echo "$1=$2" >>"$CONF/qforpi.conf"; fi
 }
 set_option PORT "$port"
 if [ -n "$iface" ]; then set_option IFACE "$iface"; fi
 
-cat >/usr/local/bin/qpi <<'C'
+cat >/usr/local/bin/qforpi <<'C'
 #!/bin/sh
-cd /opt/qpi && exec python3 -B -m qpi "$@"
+cd /opt/qforpi && exec python3 -B -m qforpi "$@"
 C
-chmod 755 /usr/local/bin/qpi
-cp "$DIR/systemd/qpi.service" /etc/systemd/system/qpi.service
-chmod 644 /etc/systemd/system/qpi.service
+chmod 755 /usr/local/bin/qforpi
+cp "$DIR/systemd/qforpi.service" /etc/systemd/system/qforpi.service
+chmod 644 /etc/systemd/system/qforpi.service
 systemctl daemon-reload
 
 password=''
-if [ ! -s "$CONF/auth.json" ]; then fresh=1; password=$(/usr/local/bin/qpi passwd --random); fi
-systemctl enable --quiet qpi.service
-systemctl restart qpi.service
+if [ ! -s "$CONF/auth.json" ]; then fresh=1; password=$(/usr/local/bin/qforpi passwd --random); fi
+systemctl enable --quiet qforpi.service
+systemctl restart qforpi.service
 
 for _ in $(seq 60); do
     if is_ours; then break; fi
     sleep 1
 done
 if ! is_ours; then
-    journalctl -u qpi.service -n 15 --no-pager >&2 || true
+    journalctl -u qforpi.service -n 15 --no-pager >&2 || true
     die "服务没有正常启动"
 fi
 swapping=''
-rm -rf "$DIR/old" /run/qpi/hold
+rm -rf "$DIR/old" /run/qforpi/hold
 report upgradeDone
 
 address=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
@@ -360,10 +360,10 @@ echo
 say "安装完成"
 echo
 echo "  管理页    http://$address:$port"
-if [ -n "$password" ]; then echo "  管理密码  $password"; else echo "  管理密码  沿用原来的（忘记时运行 sudo qpi passwd）"; fi
+if [ -n "$password" ]; then echo "  管理密码  $password"; else echo "  管理密码  沿用原来的（忘记时运行 sudo qforpi passwd）"; fi
 echo
 echo "接下来："
-echo "  1. 在管理页添加订阅或节点，选好后打开「启用 QPi」"
+echo "  1. 在管理页添加订阅或节点，选好后打开「启用 QforPi」"
 echo "  2. 在主路由里给树莓派固定 IP：$address"
 echo "  3. 手机或电脑保持原来的 Wi-Fi，IP 设置改成手动："
 echo "     网关和 DNS 都填 $address（原来是 ${router:-主路由的 IP}）"

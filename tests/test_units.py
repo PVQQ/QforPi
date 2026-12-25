@@ -6,12 +6,13 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
 
 folder = tempfile.mkdtemp()
-os.environ.update(QPI_HOME=folder, QPI_RUN=folder, QPI_DATA=folder, QPI_RULES=folder)
+os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qpi import Failure, config, geo, nodes, ra, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, geo, nodes, ra, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -360,6 +361,13 @@ class Rest(unittest.TestCase):
         self.assertEqual((moved, state.node['port'], state.groups[0]['nodes'][0]['port']), (False, 8443, 9443))
         os.unlink(s.path)
 
+    def test_rules_after_a_reinstall(self):
+        state = types.SimpleNamespace(geo='a')
+        self.assertEqual(service.rules_dir(state), folder)
+        os.mkdir(folder + '/geo-a')
+        open(folder + '/geo-a/geosite.dat', 'w').close()
+        self.assertEqual(service.rules_dir(state), folder + '/geo-a')
+
     def test_versions(self):
         self.assertTrue(updates.newer('0.10.0', '0.9.9') and updates.newer('26.12.22', '26.11.9') and updates.newer('1.0.0', ''))
         self.assertFalse(updates.newer('0.1.0', '0.1.0') or updates.newer('nightly', '0.1.0') or updates.newer('0.1', '0.0.9'))
@@ -376,7 +384,7 @@ class Rest(unittest.TestCase):
         self.assertEqual((body[6:8], body[24], body[28:32]), (b'\0\0', 25, b'\0\0\0\0'))
 
     def test_dns_replies(self):
-        from qpi import fetch
+        from qforpi import fetch
         head = b'\x51\x50\x81\x80\0\1\0\3\0\0\0\0' + fetch.QUERY[12:]
         record = lambda kind, data: b'\xc0\x0c' + bytes([0, kind, 0, 1, 0, 0, 0, 9]) + len(data).to_bytes(2, 'big') + data
         reply = head + record(5, b'\1x\xc0\x0c') + record(1, bytes([1, 2, 3, 4])) + record(28, bytes(15) + b'\1')

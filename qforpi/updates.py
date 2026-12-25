@@ -1,4 +1,4 @@
-"""Updates of subscriptions, rules, Xray and QPi itself."""
+"""Updates of subscriptions, rules, Xray and QforPi itself."""
 import contextlib
 import json
 import os
@@ -20,7 +20,7 @@ NEEDED = {'geoip.dat': ('cn', 'private'), 'geosite.dat': ('cn',)}
 XRAY_URL = 'https://github.com/XTLS/Xray-core/releases/'
 MACHINES = {'aarch64': 'arm64-v8a', 'armv7l': 'arm32-v7a', 'armv6l': 'arm32-v6', 'x86_64': '64'}
 STATUS = RUN + '/upgrade'
-UNIT, UNDER_WAY = 'qpi-upgrade', ('upgradeDownload', 'upgradeInstall')
+UNIT, UNDER_WAY = 'qforpi-upgrade', ('upgradeDownload', 'upgradeInstall')
 PAGE = 25   # seconds that the page waits for a download
 
 
@@ -77,7 +77,7 @@ def store_rules(state, files):
     hosts = sorted({u.split('/')[2] for u in (s['geositeURL'], s['geoipURL']) if u})
     meta = describe(files, ', '.join(hosts))
     old = rules_info(state)
-    if state.geo and (old.get('ip'), old.get('site')) == (meta['ip'], meta['site']):
+    if service.slot(state) and (old.get('ip'), old.get('site')) == (meta['ip'], meta['site']):
         # Nothing new, so nothing to load again. Only the time changes.
         write_file(DATA + '/geo-%s.time' % state.geo, str(meta['updated']))
         return False
@@ -103,7 +103,7 @@ def rules_info(state):
         info = json.loads(system.read(folder + '/geo.json') or '{}')
     except ValueError:
         info = {}
-    later = system.read(folder + '.time') if state.geo else ''
+    later = system.read(folder + '.time') if service.slot(state) else ''
     if later.isdigit():
         info['updated'] = int(later)
     return info
@@ -195,7 +195,7 @@ def latest_xray(route):
 
 
 def check(svc, state):
-    """The latest versions of QPi and Xray. Either may be out of reach."""
+    """The latest versions of QforPi and Xray. Either may be out of reach."""
     route, out = svc.route(state, PAGE / 2), {}
     with contextlib.suppress(Failure):
         tag = route.get('https://raw.githubusercontent.com/%s/main/VERSION' % REPO, 64)[0].decode('ascii', 'replace').strip()
@@ -258,7 +258,7 @@ def start(svc, what):
 
 
 def self_test(xray, rules):
-    """Whether a version of Xray takes what this version of QPi writes. Return its
+    """Whether a version of Xray takes what this version of QforPi writes. Return its
     complaint, or nothing."""
     uid, key = '5783a3e7-e373-51cd-8642-c83782b807c5', 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
     for link in ('vless://%s@example.com:443?security=reality&pbk=%s&sni=example.org&flow=xtls-rprx-vision' % (uid, key),
@@ -316,15 +316,15 @@ def upgrade_app(svc, route, state):
     tag = route.get('https://raw.githubusercontent.com/%s/main/VERSION' % REPO, 64)[0].decode('ascii', 'replace').strip()
     if not newer(tag, VERSION):
         return 'upgradeDone'
-    folder = tempfile.mkdtemp(prefix='qpi-upgrade-', dir='/var/tmp')
+    folder = tempfile.mkdtemp(prefix='qforpi-upgrade-', dir='/var/tmp')
     handed = False
     try:
         problem = unpack_app(route, folder, tag)
         if problem:
             return problem
         progress('upgradeInstall')
-        handed = system.run('systemd-run', '--quiet', '--collect', '--unit=' + UNIT, '--setenv=QPI_STATUS=' + STATUS,
-                            'bash', folder + '/qpi/install.sh', '--upgrade', '--clean', folder)[0]
+        handed = system.run('systemd-run', '--quiet', '--collect', '--unit=' + UNIT, '--setenv=QFORPI_STATUS=' + STATUS,
+                            'bash', folder + '/qforpi/install.sh', '--upgrade', '--clean', folder)[0]
         return '' if handed else 'upgradeFailed'
     finally:
         if not handed:
@@ -337,5 +337,5 @@ def unpack_app(route, folder, tag):
     with tarfile.open(folder + '/source.tar.gz') as t:
         members = [m for m in t.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith('/') and '..' not in m.name.split('/')]
         t.extractall(folder, members)
-    os.rename(next(folder + '/' + d for d in os.listdir(folder) if os.path.isdir(folder + '/' + d)), folder + '/qpi')
-    return '' if system.read(folder + '/qpi/VERSION') == tag else 'upgradeVerify'
+    os.rename(next(folder + '/' + d for d in os.listdir(folder) if os.path.isdir(folder + '/' + d)), folder + '/qforpi')
+    return '' if system.read(folder + '/qforpi/VERSION') == tag else 'upgradeVerify'

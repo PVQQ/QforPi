@@ -229,7 +229,7 @@ def internet(folder, udp_dns=True):
 def certificates(folder):
     # OpenSSL 1.1 would add its own extensions to those given with -addext.
     sh(r'''cd %s && printf '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,digitalSignature\nsubjectKeyIdentifier=hash\n' >ca.cnf &&
-openssl req -x509 -config ca.cnf -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=QPi-test-CA -keyout ca.key -out ca.pem &&
+openssl req -x509 -config ca.cnf -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=QforPi-test-CA -keyout ca.key -out ca.pem &&
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=www.google.com -keyout google.key -out google.csr &&
 printf 'subjectAltName=DNS:www.google.com,DNS:sub.node.example.net\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n' >ext && openssl x509 -req -in google.csr -CA ca.pem -CAkey ca.key -days 30 -extfile ext -out google.pem &&
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=node.example.net -addext subjectAltName=DNS:node.example.net -keyout node.key -out node.pem &&

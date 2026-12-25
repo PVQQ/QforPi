@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -W error -m compileall -q qpi tests
+      - run: python -W error -m compileall -q qforpi tests
       - run: python -m unittest discover -s tests
       - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh
 
@@ -73,7 +73,7 @@ jobs:
             if [ "$SYSTEM" = debian:11 ]; then sed -i /security/d /etc/apt/sources.list; fi
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends python3 nftables iproute2 iptables radvd openssl procps ca-certificates util-linux >/dev/null
-            useradd --system qpi
+            useradd --system qforpi
             python3 --version; nft --version; ip -V
             python3 -B -m unittest discover -s tests
             python3 -B tests/network.py /t/xray /t/rules $TESTS'

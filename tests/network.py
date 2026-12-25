@@ -57,7 +57,7 @@ class Panel:
     def post(self, path, body, headers=None, space='client'):
         def work():
             c = http.client.HTTPConnection(lab.PI, 8866, timeout=60)
-            c.request('POST', '/api/' + path, json.dumps(body), headers if headers is not None else {'X-QPi': '1', 'Cookie': self.cookie})
+            c.request('POST', '/api/' + path, json.dumps(body), headers if headers is not None else {'X-QforPi': '1', 'Cookie': self.cookie})
             r = c.getresponse()
             data = r.read()
             return r.status, json.loads(data) if data else None, r.headers
@@ -98,7 +98,7 @@ def expect(name, got, want):
 
 class World:
     def __init__(self, xray, rules, udp_dns=True, ipv6=SIX):
-        self.folder = f = tempfile.mkdtemp(prefix='qpi-test-')
+        self.folder = f = tempfile.mkdtemp(prefix='qforpi-test-')
         os.chmod(f, 0o755)
         self.xray, self.ipv6 = xray, ipv6
         lab.build(f, ipv6)
@@ -119,23 +119,23 @@ class World:
         os.makedirs(f + '/rules')
         for name in ('geoip.dat', 'geosite.dat'):
             shutil.copy(rules + '/' + name, f + '/rules/' + name)
-        self.env = {**os.environ, 'QPI_HOME': f + '/home', 'QPI_RUN': f + '/run', 'QPI_DATA': f + '/data', 'QPI_XRAY': xray, 'QPI_RULES': f + '/rules',
-                    'QPI_DEBUG': '1', 'SSL_CERT_FILE': f + '/ca.pem', 'PYTHONPATH': os.path.dirname(HERE)}
+        self.env = {**os.environ, 'QFORPI_HOME': f + '/home', 'QFORPI_RUN': f + '/run', 'QFORPI_DATA': f + '/data', 'QFORPI_XRAY': xray, 'QFORPI_RULES': f + '/rules',
+                    'QFORPI_DEBUG': '1', 'SSL_CERT_FILE': f + '/ca.pem', 'PYTHONPATH': os.path.dirname(HERE)}
         self.env = {k: v for k, v in self.env.items() if 'proxy' not in k.lower()}
-        lab.spawn('pi', sys.executable, '-m', 'qpi', 'passwd', env=self.env, stdin=os.popen('echo "test password"')).wait()
-        self.start_qpi()
+        lab.spawn('pi', sys.executable, '-m', 'qforpi', 'passwd', env=self.env, stdin=os.popen('echo "test password"')).wait()
+        self.start_qforpi()
         self.panel = self.wait_panel()
 
     def start_node(self):
         self.node = lab.spawn('inet', self.xray, 'run', '-config', self.folder + '/node.json', stdout=open(self.folder + '/node.log', 'a'))
 
-    def start_qpi(self):
-        self.qpi = lab.spawn('pi', sys.executable, '-m', 'qpi', 'serve', env=self.env, stderr=open(self.folder + '/qpi.err', 'a'), stdout=None)
+    def start_qforpi(self):
+        self.qforpi = lab.spawn('pi', sys.executable, '-m', 'qforpi', 'serve', env=self.env, stderr=open(self.folder + '/qforpi.err', 'a'), stdout=None)
 
     def restart(self):
-        self.qpi.terminate()
-        self.qpi.wait(20)
-        self.start_qpi()
+        self.qforpi.terminate()
+        self.qforpi.wait(20)
+        self.start_qforpi()
         self.panel = self.wait_panel()
         self.panel.wait()
 
@@ -144,15 +144,15 @@ class World:
             with contextlib.suppress(OSError):
                 return Panel('test password')
             time.sleep(0.3)
-        raise SystemExit('no panel\n' + open(self.folder + '/qpi.err').read())
+        raise SystemExit('no panel\n' + open(self.folder + '/qforpi.err').read())
 
     def close(self):
-        errors = open(self.folder + '/qpi.err').read() + open(self.folder + '/internet.err').read()
-        self.qpi.terminate()
+        errors = open(self.folder + '/qforpi.err').read() + open(self.folder + '/internet.err').read()
+        self.qforpi.terminate()
         try:
-            self.qpi.wait(20)
+            self.qforpi.wait(20)
         except Exception:
-            print('FAIL qpi does not stop')
+            print('FAIL qforpi does not stop')
             results.append(False)
         for p in (self.node, self.internet):
             p.kill()
@@ -243,7 +243,7 @@ while True:
     p.apply(udp=True, resniff=True)
     p.ok('stop')
     expect('stopped: plain gateway again', c(off), r'^%s \S+ %s \S+ %s %s$' % (lab.ROUTER_WAN, lab.ROUTER_WAN, lab.POISON, lab.ROUTER_WAN))
-    expect('nothing is left', lab.ns('pi', 'nft list tables') + lab.ns('pi', 'ip rule'), r'^table inet qpi_base\n0:.*\n32766:.*\n32767:.*\n$')
+    expect('nothing is left', lab.ns('pi', 'nft list tables') + lab.ns('pi', 'ip rule'), r'^table inet qforpi_base\n0:.*\n32766:.*\n32767:.*\n$')
 
 
 def test_robust(w):
@@ -254,7 +254,7 @@ def test_robust(w):
     lab.ns('pi', 'nft flush ruleset')
     time.sleep(7)
     expect('rules come back', c(far), '^' + lab.NODE)
-    lab.sh('pkill -KILL -u qpi xray')
+    lab.sh('pkill -KILL -u qforpi xray')
     expect('nothing gets out meanwhile', lab.ROUTER_WAN in c("web('%s', timeout=2)" % lab.SITE), False)
     p.wait()
     expect('xray comes back', c(far), '^' + lab.NODE)
@@ -275,21 +275,21 @@ def test_robust(w):
     expect('other firewalls let it through', c("web('%s'), web('%s'), udp('%s')" % (lab.SITE, lab.MAINLAND, lab.SITE)), '^%s \\S+ %s \\S+ %s$' % (lab.NODE, lab.ROUTER_WAN, lab.NODE))
     # During an upgrade the installer asks for this. Nothing may leave in between.
     open(w.folder + '/run/hold', 'w').close()
-    w.qpi.terminate()
-    w.qpi.wait(20)
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
     expect('held during an upgrade', c("web('%s', timeout=2), lookup('www.example.com', timeout=2)" % lab.SITE), '^failed.* failed')
-    w.start_qpi()
+    w.start_qforpi()
     os.unlink(w.folder + '/run/hold')
     p = w.panel = w.wait_panel()
     p.wait()
     expect('and works after it', c(far), '^' + lab.NODE)
     # The next version cannot start its proxy while the installer still waits for it.
     open(w.folder + '/run/hold', 'w').close()
-    w.qpi.terminate()
-    w.qpi.wait(20)
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
     busy = lab.spawn('pi', sys.executable, '-c', "import socket,time; s=socket.create_server(('127.0.0.1', 19531)); time.sleep(300)")
     time.sleep(0.5)
-    w.start_qpi()
+    w.start_qforpi()
     p = w.panel = w.wait_panel()
     end = time.time() + 90
     while p.ok('state')['status'] in ('starting', 'waiting') and time.time() < end:
@@ -308,10 +308,10 @@ def test_robust(w):
     p.wait()
     expect('after a change of the network', c("web('%s'), lookup('www.example.com')" % lab.SITE), '^%s \\S+ %s$' % (lab.NODE, lab.SITE))
     # Killed without a chance to clean up
-    w.qpi.kill()
-    lab.sh('pkill -KILL -u qpi xray', False)
+    w.qforpi.kill()
+    lab.sh('pkill -KILL -u qforpi xray', False)
     time.sleep(0.5)
-    w.start_qpi()
+    w.start_qforpi()
     p = w.panel = w.wait_panel()
     p.wait()
     expect('after a crash', c(far), '^' + lab.NODE)
@@ -377,7 +377,7 @@ while True:
     p.wait()
     expect('another device', c("web('%s'), web('%s')" % (lab.SITE, lab.MAINLAND)), '^%s \\S+ %s ' % (lab.NODE, lab.ROUTER_WAN))
     expect('no stale exceptions', 'eth0' in lab.ns('pi', 'iptables -S'), False)
-    # Pi-hole, which the Pi itself uses as well, asks QPi
+    # Pi-hole, which the Pi itself uses as well, asks QforPi
     hole = lab.spawn('pi', sys.executable, '-c', '''
 import socket
 s=socket.socket(2,2); s.bind(('0.0.0.0',53))
@@ -394,16 +394,16 @@ while True:
     p = w.panel
     expect('its own DNS is seen', p.ok('state')['ownDNS'], True)
     p.apply(keepDNS=True)
-    expect('Pi-hole blocks, QPi answers the rest', c("lookup('ads.example.com'), lookup('www.example.com'), web('%s')" % lab.SITE), '^none 3 %s %s' % (lab.SITE, lab.NODE))
+    expect('Pi-hole blocks, QforPi answers the rest', c("lookup('ads.example.com'), lookup('www.example.com'), web('%s')" % lab.SITE), '^none 3 %s %s' % (lab.SITE, lab.NODE))
     p.apply(keepDNS=False)
-    expect('or QPi answers all', c("lookup('www.google.com'), web('%s')" % lab.SITE), '^%s %s' % (lab.GOOGLE, lab.NODE))
+    expect('or QforPi answers all', c("lookup('www.google.com'), web('%s')" % lab.SITE), '^%s %s' % (lab.GOOGLE, lab.NODE))
     hole.kill()
     # A program that only serves DNS to virtual machines
     vm = lab.spawn('pi', sys.executable, '-c', "import socket,time\ns=socket.socket(2,2); s.bind(('127.0.0.9',53)); time.sleep(99)")
     p.ok('stop')
-    w.qpi.terminate()
-    w.qpi.wait(20)
-    w.start_qpi()
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
+    w.start_qforpi()
     p = w.panel = w.wait_panel()
     time.sleep(1)
     expect('DNS for others is not ours', (p.ok('state')['ownDNS'], c("lookup('www.baidu.com')")), (False, lab.MAINLAND))
@@ -438,13 +438,13 @@ def test_no_udp_dns(w):
 
 def test_panel(w):
     p = w.panel
-    status, body, _ = p.post('action', {'action': 'state'}, {'X-QPi': '1'})
+    status, body, _ = p.post('action', {'action': 'state'}, {'X-QforPi': '1'})
     expect('needs a session', (status, body), (401, {'error': 'login'}))
     expect('needs the header', p.post('action', {'action': 'state'}, {'Cookie': p.cookie})[0], 403)
     for _ in range(5):
-        r = p.post('login', {'password': 'nope'}, {'X-QPi': '1'})[1]
+        r = p.post('login', {'password': 'nope'}, {'X-QforPi': '1'})[1]
     expect('wrong password', r['error'], 'wrongPassword')
-    expect('too many', p.post('login', {'password': 'test password'}, {'X-QPi': '1'})[1]['error'], 'tooMany')
+    expect('too many', p.post('login', {'password': 'test password'}, {'X-QforPi': '1'})[1]['error'], 'tooMany')
     expect('unknown action', p.call('__init__')['error'] + p.call('xyz')['error'], 'settingssettings')
     expect('nothing chosen', p.call('start', options=p.options())['error'], 'chooseFirst')
     expect('plain http is refused', p.call('import', source='http://a.b/c')['error'], 'url')
@@ -533,11 +533,11 @@ def test_ipv6(w):
     expect('others are left alone', c("web('%s')" % lab.SITE6, 'other'), '^2001:470:1f05:1:')
     # An upgrade must not send the IPv6 of the devices back to the router meanwhile.
     open(w.folder + '/run/hold', 'w').close()
-    w.qpi.terminate()
-    w.qpi.wait(20)
+    w.qforpi.terminate()
+    w.qforpi.wait(20)
     expect('held during an upgrade', c("web('%s', timeout=2), web('%s', timeout=2)" % (lab.SITE6, lab.MAINLAND6)), '^failed.* failed')
     expect('and not sent back to the router', lab.ns('client', 'ip -6 route show default'), 'pref high')
-    w.start_qpi()
+    w.start_qforpi()
     os.unlink(w.folder + '/run/hold')
     p = w.panel = w.wait_panel()
     p.wait()
@@ -578,7 +578,7 @@ def main():
         except (AssertionError, KeyError, TypeError, OSError) as e:
             results.append(False)
             print('FAIL %s stopped: %r' % (name, e))
-            print(open(w.folder + '/qpi.err').read()[-3000:])
+            print(open(w.folder + '/qforpi.err').read()[-3000:])
             if os.environ.get('KEEP'):
                 input('kept in ' + w.folder)
         finally:

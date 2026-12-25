@@ -155,7 +155,7 @@ const getOpts = () => Object.fromEntries(fields.map(k => {
 const dirty = () => { const o = getOpts(); return inputs.some(k => o[k] !== state.options[k]); };
 
 async function send(path, body) {
-  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QPi': '1' }, body: JSON.stringify(body || {}) });
+  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QforPi': '1' }, body: JSON.stringify(body || {}) });
   if (r.status === 401) { locked(); throw Error('login'); }
   if (!r.ok) throw Error('service');
   return r.json();
@@ -489,7 +489,7 @@ async function run(action, extra = {}) {
       if (extra.download) {
         const a = make('a');
         a.href = URL.createObjectURL(new Blob([next.report], { type: 'text/plain;charset=utf-8' }));
-        a.download = 'qpi-' + Date.now() + '.txt'; a.click();
+        a.download = 'qforpi-' + Date.now() + '.txt'; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 3000);
       }
       return;
@@ -535,7 +535,7 @@ function followUpgrade(key) {
   }, 2000);
 }
 function upgrade(what) {
-  if (busy || testing || !confirm(t('upgradeConfirm').replace('%s', what === 'app' ? 'QPi v' + latest.app : 'Xray-core v' + latest.core))) return;
+  if (busy || testing || !confirm(t('upgradeConfirm').replace('%s', what === 'app' ? 'QforPi v' + latest.app : 'Xray-core v' + latest.core))) return;
   lock(true);
   call('upgrade', { what }).then(r => {
     if (r.error) { notify('upgradeInfo', complaint(r.error, r.value), 'warn'); lock(false); schedule(); } else followUpgrade('upgradeDownload');

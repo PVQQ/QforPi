@@ -1,14 +1,14 @@
-"""QPi: a proxy gateway for the Raspberry Pi, built on Xray-core."""
+"""QforPi: a proxy gateway for the Raspberry Pi, built on Xray-core."""
 import os
 
-HOME = os.environ.get('QPI_HOME', '/etc/qpi')
-DATA = os.environ.get('QPI_DATA', '/var/lib/qpi')
-RUN = os.environ.get('QPI_RUN', '/run/qpi')
+HOME = os.environ.get('QFORPI_HOME', '/etc/qforpi')
+DATA = os.environ.get('QFORPI_DATA', '/var/lib/qforpi')
+RUN = os.environ.get('QFORPI_RUN', '/run/qforpi')
 LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-XRAY = os.environ.get('QPI_XRAY', LIB + '/bin/xray')
-RULES = os.environ.get('QPI_RULES', LIB + '/rules')
-USER = 'qpi'
-REPO = 'PVQQ/QPi'
+XRAY = os.environ.get('QFORPI_XRAY', LIB + '/bin/xray')
+RULES = os.environ.get('QFORPI_RULES', LIB + '/rules')
+USER = 'qforpi'
+REPO = 'PVQQ/QforPi'
 
 
 def _version():

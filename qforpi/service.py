@@ -28,8 +28,13 @@ RESOLVERS = set('1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.
 ABROAD = set('geolocation-!cn gfw proxy google youtube github cloudflare telegram twitter netflix openai microsoft apple'.split())
 
 
+def slot(state):
+    """Where the downloaded rules are. An uninstall removes them but keeps the settings."""
+    return state.geo if state.geo in ('a', 'b') and os.path.exists(DATA + '/geo-%s/geosite.dat' % state.geo) else ''
+
+
 def rules_dir(state):
-    return DATA + '/geo-' + state.geo if state.geo in ('a', 'b') else RULES
+    return DATA + '/geo-' + slot(state) if slot(state) else RULES
 
 
 def read_rules(state):
@@ -118,7 +123,7 @@ class Service:
                 self.fail(e, asked)
             except Exception as e:      # the gateway must outlive a mistake in here
                 self.fail(Failure('service', type(e).__name__), asked)
-                if os.environ.get('QPI_DEBUG'):
+                if os.environ.get('QFORPI_DEBUG'):
                     raise
             self.wake.wait(TICK)
         self.halt()
@@ -151,7 +156,7 @@ class Service:
             self.advertiser.stop()
         elif self.net and (self.core or self.holding):
             # The next version starts in a moment. IPv6 has to keep coming here until then.
-            system.replace('qpi', system.hold_rules(self.net))
+            system.replace('qforpi', system.hold_rules(self.net))
         if self.rules is not None or self.core or self.holding:
             system.clean_up(leaving=leaving)
         self.rules = self.have = self.live = None
@@ -165,7 +170,7 @@ class Service:
         asked, now, state = self.asked, time.monotonic(), self.store.read()
         net, why = system.find_net(self.dev)
         if net and state.enabled and state.node and not self.core and not self.failed and not self.holding:
-            self.holding = not system.replace('qpi', system.hold_rules(net))
+            self.holding = not system.replace('qforpi', system.hold_rules(net))
         if net:
             self.net = net
             self.be_gateway(net, now, state)
@@ -232,12 +237,12 @@ class Service:
         # While the proxy is off, a device that asks the Pi for names still needs answers.
         dns = '' if self.own_dns else state.settings['local']
         base = (net.key(), dns)
-        if base != self.base or 'qpi_base' not in system.tables():
+        if base != self.base or 'qforpi_base' not in system.tables():
             if not self.base:
                 # Those that the service before this one has seen
                 lan = ipaddress.ip_network(net.lan)
                 self.clients = [d for d in system.devices() if ipaddress.ip_address(d[1]) in lan]
-            error = system.replace('qpi_base', system.base_rules(net, dns))
+            error = system.replace('qforpi_base', system.base_rules(net, dns))
             if error:
                 raise Failure('firewall', error.strip()[-300:])
             if not self.base or self.base[0] == base[0]:
@@ -300,13 +305,13 @@ class Service:
         self.six = {'proxy': 'proxy' if self.node6 else 'node'}.get(self.mode6, self.mode6)
         want = (net.key(), self.six, frozenset(servers), self.own_dns and self.settings['keepDNS'])
         if want != self.rules:
-            error = system.replace('qpi', system.proxy_rules(net, self.settings, self.cn, servers, self.six, want[3]))
+            error = system.replace('qforpi', system.proxy_rules(net, self.settings, self.cn, servers, self.six, want[3]))
             if error:
                 raise Failure('tproxy' if 'tproxy' in error else 'firewall', error.strip()[-300:])
             self.rules = want
 
     def maintain(self, state, net, now):
-        if 'qpi' not in system.tables():
+        if 'qforpi' not in system.tables():
             # Another program has cleared the firewall.
             self.rules = None
             self.checked = LONG_AGO

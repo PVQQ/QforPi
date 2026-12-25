@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>QPi</title>
+<title>QforPi</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <form id="login" hidden>
  <img src="/icon.svg" alt="" width="52" height="52">
- <h1>QPi</h1>
+ <h1>QforPi</h1>
  <input type="text" name="username" autocomplete="username" value="admin" hidden>
  <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password" required></label>
  <p id="loginError" class="warn" role="alert" hidden></p>
@@ -19,10 +19,10 @@
  <p data-t="forgot"></p>
 </form>
 <main class="app" id="app" hidden>
- <header><h1>QPi</h1><span id="version"></span><button id="logout" data-t="logout"></button></header>
+ <header><h1>QforPi</h1><span id="version"></span><button id="logout" data-t="logout"></button></header>
  <aside id="upgradeInfo" role="status" hidden></aside>
  <div class="panel">
-  <nav aria-label="QPi">
+  <nav aria-label="QforPi">
    <button data-tab="general" data-t="general"></button><button data-tab="nodes" data-t="node"></button><button data-tab="network" data-t="network"></button><button data-tab="devices" data-t="devices"></button><button data-tab="system" data-t="system"></button>
   </nav>
   <div class="content">
@@ -142,7 +142,7 @@
    </section>
 
    <section id="system" hidden>
-    <div class="row"><span>QPi</span><div class="inline"><span id="appVersion"></span><button id="upgradeApp" data-t="upgradeNow" hidden></button></div></div>
+    <div class="row"><span>QforPi</span><div class="inline"><span id="appVersion"></span><button id="upgradeApp" data-t="upgradeNow" hidden></button></div></div>
     <div class="row"><span>Xray-core</span><div class="inline"><span id="coreVersion"></span><button id="upgradeCore" data-t="upgradeNow" hidden></button></div></div>
     <div class="links"><button id="checkUpgrade" data-t="checkUpgrade"></button></div>
     <h2 data-t="diagnostics"></h2>

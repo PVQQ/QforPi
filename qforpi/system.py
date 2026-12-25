@@ -1,7 +1,7 @@
 """The network of the Pi: addresses, kernel settings and nftables rules.
 
-Two tables are ours. qpi_base makes the Pi a gateway and stays while the proxy is
-off, so that devices which point here keep their connection. qpi holds the rules of
+Two tables are ours. qforpi_base makes the Pi a gateway and stays while the proxy is
+off, so that devices which point here keep their connection. qforpi holds the rules of
 the proxy and is replaced as a whole, in one step, whenever something changes."""
 import ipaddress
 import json
@@ -401,7 +401,7 @@ def own_address(on):
 def devices():
     """The devices that use the Pi as their gateway: [(MAC, IPv4)]."""
     found = []
-    for item in (query('nft', '-j', 'list', 'set', 'inet', 'qpi_base', 'seen') or {}).get('nftables', []):
+    for item in (query('nft', '-j', 'list', 'set', 'inet', 'qforpi_base', 'seen') or {}).get('nftables', []):
         for e in item.get('set', {}).get('elem', []):
             val = e.get('elem', {}).get('val') if isinstance(e, dict) else None
             pair = (val or {}).get('concat') if isinstance(val, dict) else None
@@ -413,7 +413,7 @@ def devices():
 def make_way(net, port, on=True):
     """Docker, ufw and others drop what they do not know. An accept in our own table
     cannot overrule that, so add one to theirs. The comment says what it was made for."""
-    mark = 'qpi-%s-%d' % (net.dev if net else '', port)
+    mark = 'qforpi-%s-%d' % (net.dev if net else '', port)
     for tool in ('iptables', 'ip6tables'):
         if not shutil.which(tool):
             continue
@@ -425,7 +425,7 @@ def make_way(net, port, on=True):
                  ('INPUT', ['-i', net.dev, '-p', 'udp', '--dport', str(config.RESOLVER)]),
                  ('INPUT', ['-i', net.dev, '-p', 'tcp', '-m', 'multiport', '--dports', '%d,%d' % (config.RESOLVER, port)])] if net else []
         for chain in ('FORWARD', 'INPUT'):
-            mine = [line for line in lines if line.startswith('-A ' + chain + ' ') and '--comment qpi' in line.replace('"', '')]
+            mine = [line for line in lines if line.startswith('-A ' + chain + ' ') and '--comment qforpi' in line.replace('"', '')]
             strict = '-P %s DROP' % chain in lines or any(
                 line.startswith('-A ' + chain + ' ') and line.split(' -j ')[-1].split()[0] in ('DROP', 'REJECT') for line in lines)
             wanted = [r for c, r in rules if c == chain] if on and strict else []
@@ -450,18 +450,18 @@ def answers_dns(addr):
 def remember(pairs):
     """Put devices back on the list, which a new table starts without."""
     if pairs:
-        nft('add element inet qpi_base seen { %s }' % ', '.join('%s . %s' % pair for pair in pairs))
+        nft('add element inet qforpi_base seen { %s }' % ', '.join('%s . %s' % pair for pair in pairs))
 
 
 def clean_up(everything=False, leaving=False):
     """Leave nothing of the proxy behind. A plain gateway remains unless told otherwise.
     A service that makes room for its next version leaves the rules that hold traffic."""
     if everything or not leaving or not restarting():
-        drop_table('qpi')
+        drop_table('qforpi')
     policy_routes(False)
     own_address(False)
     widen(False)
     if everything:
-        drop_table('qpi_base')
+        drop_table('qforpi_base')
         make_way(None, 0, False)
         restore()

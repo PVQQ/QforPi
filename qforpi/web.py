@@ -98,7 +98,7 @@ def make_pages():
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
-    server_version, sys_version = 'QPi', ''
+    server_version, sys_version = 'QforPi', ''
     timeout = 60
 
     def log_message(self, *args):
@@ -145,7 +145,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def token(self):
         for part in (self.headers.get('Cookie') or '').split(';'):
             name, _, value = part.strip().partition('=')
-            if name == 'qpi':
+            if name == 'qforpi':
                 return value
         return ''
 
@@ -158,10 +158,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # keeps other sites from sending requests with the cookie of the user.
         known = self.server.auth.valid(self.token())
         most = 2 << 20 if known else 4096
-        if self.allowed() and self.headers.get('X-QPi') == '1' and not known and self.path != '/api/login':
+        if self.allowed() and self.headers.get('X-QforPi') == '1' and not known and self.path != '/api/login':
             self.close_connection = True
             return self.reply(401, {'error': 'login'})
-        if not self.allowed() or not 0 <= size <= most or self.headers.get('X-QPi') != '1':
+        if not self.allowed() or not 0 <= size <= most or self.headers.get('X-QforPi') != '1':
             self.close_connection = True
             return self.reply(403)
         try:
@@ -171,7 +171,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400)
         auth = self.server.auth
-        cookie = lambda value, age: [('Cache-Control', 'no-store'), ('Set-Cookie', 'qpi=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict' % (value, age))]
+        cookie = lambda value, age: [('Cache-Control', 'no-store'), ('Set-Cookie', 'qforpi=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict' % (value, age))]
         try:
             if self.path == '/api/login':
                 auth.verify(str(request.get('password') or ''), self.client_address[0])
@@ -191,7 +191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
         except Exception as e:      # a mistake must not leave the page without an answer
             self.reply(200, {'error': 'service', 'value': type(e).__name__})
-            if os.environ.get('QPI_DEBUG'):
+            if os.environ.get('QFORPI_DEBUG'):
                 raise
 
 
@@ -204,7 +204,7 @@ class Server(http.server.ThreadingHTTPServer):
         super().__init__(('0.0.0.0', port), Handler)
 
     def handle_error(self, request, client_address):
-        if os.environ.get('QPI_DEBUG'):
+        if os.environ.get('QFORPI_DEBUG'):
             super().handle_error(request, client_address)
 
 

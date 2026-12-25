@@ -11,7 +11,7 @@ from urllib.parse import urljoin, urlsplit
 from . import VERSION, Failure
 
 # Services answer clients they know with a list of links.
-AGENT = 'v2rayN/7.16.0 QPi/' + VERSION
+AGENT = 'v2rayN/7.16.0 QforPi/' + VERSION
 
 
 class Connection(http.client.HTTPSConnection):

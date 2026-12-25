@@ -1,39 +1,47 @@
-# 开发与测试
+# 代码和测试
 
-[返回首页](../README.md)
+程序是用 Python 写的，只用标准库，没有要编译的东西。安装脚本做的事就是把仓库里的文件复制到 `/opt/qforpi`，再下载 Xray 和分流规则。
 
-QPi 只使用 Python 标准库，没有需要编译的部分。安装脚本把仓库里的文件复制到 `/opt/qpi`。
+想改代码可以从 `qforpi/service.py` 看起，主循环在里面。它每隔几秒看一下正在跑的和保存的设置是不是一致，不一致就改过来。其他文件：
 
-| 文件 | 内容 |
-|---|---|
-| `qpi/nodes.py` | 解析和检查节点，生成 Xray 出站 |
-| `qpi/config.py` | 设置和 Xray 配置 |
-| `qpi/geo.py` | 读取 GeoIP 和 Geosite |
-| `qpi/system.py` | 网络检测、内核参数、nftables 规则 |
-| `qpi/ra.py` | 单独发给设备的 IPv6 路由通告 |
-| `qpi/service.py` | 主循环、启动和恢复、断线切换 |
-| `qpi/core.py` | 以低权限用户运行 Xray，测试节点 |
-| `qpi/updates.py` | 更新规则、订阅和程序 |
-| `qpi/api.py`、`qpi/web.py` | 管理页的接口、登录和网页服务 |
-| `web/` | 管理页。`labels.tsv` 每行依次是名称、英文、简体中文和繁体中文 |
+```
+qforpi/nodes.py     解析节点，生成 Xray 出站
+qforpi/config.py    生成完整的 Xray 配置
+qforpi/geo.py       读 GeoIP 和 Geosite 文件
+qforpi/system.py    网卡、内核参数和 nftables 规则
+qforpi/ra.py        给设备发 IPv6 路由通告
+qforpi/core.py      启动 Xray，测试节点
+qforpi/fetch.py     下载和 DNS 查询
+qforpi/updates.py   更新订阅、规则和程序
+qforpi/store.py     保存配置
+qforpi/api.py       管理页的接口
+qforpi/web.py       登录和网页服务
+web/                管理页
+```
+
+管理页的文字都在 `web/labels.tsv`，每行依次是名称、英文、简体、繁体。
 
 ## 测试
 
-单元测试不需要网络：
+单元测试直接运行：
 
 ```sh
 python3 -m unittest discover -s tests
 ```
 
-网络测试用网络命名空间搭建一个小型互联网，包括主路由、两台设备、节点服务器、DNS 和网站，让真实的数据包经过整套规则。它会逐个测试各种协议，也会测试分流、IPv6、断线切换和异常恢复。需要 root、nftables、radvd、OpenSSL 和 Xray：
+`tests/network.py` 会在本机用网络命名空间搭一个小网络，里面有主路由、两台设备、节点服务器、DNS 和网站，然后真的发数据包过去，看它们从哪里出来。各种协议、分流、IPv6、自动切换，还有程序崩溃以后能不能恢复，都会测到。要用 root 运行，先装好 nftables、iptables、radvd、OpenSSL 和 procps，再准备好 Xray。Xray 会用 `qforpi` 这个用户运行，所以不要放在别人读不到的目录里：
 
 ```sh
-sudo useradd --system qpi
+sudo useradd --system qforpi
 sudo python3 tests/network.py /path/to/xray /path/to/rules
 ```
 
-`/path/to/rules` 里放 `geoip.dat` 和 `geosite.dat`。在后面加上名称可以只运行一部分，例如 `split ipv6`。
+`rules` 目录里放 `geoip.dat` 和 `geosite.dat`。全部跑完要十分钟左右，只想测一部分就在后面加名字，比如 `split ipv6`。
 
-## 发布
+GitHub Actions 会在 Debian 13 上全部跑一遍，在 Debian 11、12 和 Ubuntu 22.04 上跑跟系统有关的那几项。
 
-修改 `VERSION` 并合并到 `main`。管理页的检查更新读取 `main` 分支的 `VERSION`，安装脚本也从 `main` 下载，所以 `main` 应始终可用。升级 `install.sh` 里的 `XRAY_TESTED` 前，先用新版 Xray 运行一遍网络测试。
+## 发布新版本
+
+改 `VERSION`，合并到 `main` 就行。用户检查更新时看的是 `main` 上的 `VERSION`，安装脚本也是从 `main` 下载的，所以不要把没测过的东西放进去。
+
+安装时会下载最新的 Xray。如果最新版不兼容，会退回到 `install.sh` 里 `XRAY_TESTED` 写的版本，改这个值之前先用新版 Xray 把网络测试跑一遍。

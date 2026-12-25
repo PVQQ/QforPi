@@ -1,4 +1,4 @@
-"""The command qpi."""
+"""The command qforpi."""
 import getpass
 import os
 import signal
@@ -10,17 +10,17 @@ from .service import Service, first_start_since_boot
 from .store import Store
 
 USAGE = '''用法：
-  qpi passwd            设置新的管理密码
-  qpi passwd --random   生成一个随机密码
-  qpi status            查看运行状态
-  qpi version           查看版本
+  qforpi passwd            设置新的管理密码
+  qforpi passwd --random   生成一个随机密码
+  qforpi status            查看运行状态
+  qforpi version           查看版本
 '''
 
 
 def options():
-    """Port and device from /etc/qpi/qpi.conf."""
+    """Port and device from /etc/qforpi/qforpi.conf."""
     found = {'PORT': '8866', 'IFACE': ''}
-    for line in system.read(HOME + '/qpi.conf').splitlines():
+    for line in system.read(HOME + '/qforpi.conf').splitlines():
         key, equals, value = line.partition('=')
         if equals and key.strip() in found:
             found[key.strip()] = value.strip().strip('"\'')
@@ -62,7 +62,7 @@ def passwd(args):
             sys.exit('密码需要 8 到 128 个字符')
         print('已更新')
     # The running service reads the file again.
-    system.run('systemctl', 'kill', '-s', 'HUP', '--kill-who=main', 'qpi.service')
+    system.run('systemctl', 'kill', '-s', 'HUP', '--kill-who=main', 'qforpi.service')
 
 
 def main():
@@ -85,10 +85,11 @@ def main():
     elif command == 'passwd':
         passwd(args)
     else:
-        running = system.run('systemctl', 'is-active', 'qpi.service')[0]
+        running = system.run('systemctl', 'is-active', 'qforpi.service')[0]
         net, port = system.find_net(options()[1])[0], options()[0]
         print('服务：%s' % ('运行中' if running else '未运行'))
-        print('代理：%s' % ({'running': '运行中', 'off': '未启用'}.get(system.read(RUN + '/status'), system.read(RUN + '/status')) if running else '未启用'))
+        state = running and system.read(RUN + '/status') or 'off'
+        print('代理：%s' % {'running': '运行中', 'off': '未启用'}.get(state, state))
         print('管理页：http://%s:%d' % (net.addr if net else '树莓派的IP', port))
         sys.exit(0 if running else 1)
 

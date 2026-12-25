@@ -15,7 +15,7 @@ change	Change	更换	更換
 checkUpgrade	Check for updates	检查更新	檢查更新
 chosen	Your node	原节点	原節點
 chooseFirst	Add or select a node first.	请先添加或选择节点。	請先新增或選擇節點。
-chosenOnly	Node selected. QPi is off.	已选择节点，QPi 当前未运行。	已選擇節點，QPi 目前未執行。
+chosenOnly	Node selected. QforPi is off.	已选择节点，QforPi 当前未运行。	已選擇節點，QforPi 目前未執行。
 confirmDelete	Delete this manual node?	删除这个手动节点？	刪除這個手動節點？
 confirmGroup	Delete this subscription and all its nodes? Manual nodes will be kept.	删除此订阅和组内全部节点？手动节点会保留。	刪除此訂閱和群組內的所有節點？手動節點會保留。
 copyHint	Changes are saved as a local copy. Updates keep your edits.	修改后另存为本地副本，更新订阅不会覆盖。	修改後另存為本機副本，更新訂閱不會覆蓋。
@@ -36,11 +36,11 @@ down	Failed	不通	不通
 download	Download .txt	下载 .txt	下載 .txt
 duplicate	This node already exists.	节点已存在。	節點已存在。
 elapsed	Total time	总耗时	總耗時
-enable	Enable QPi	启用 QPi	啟用 QPi
+enable	Enable QforPi	启用 QforPi	啟用 QforPi
 entry	Not a domain, IP range or known category:	无法识别的条目，请检查域名、IP 段或分类名：	無法識別的條目，請檢查網域、IP 網段或分類名：
 exceptions	Exceptions (optional)	例外规则（可选）	例外規則（可選）
 failover	Use another node when this one fails	节点断线时自动切换	節點斷線時自動切換
-failoverHint	QPi opens a page through the node every 30 seconds. After three failures in a row it moves to the first node in the list that works, and returns once your node has been stable for a few minutes.	每 30 秒通过节点打开一次网页。连续失败 3 次后，按列表顺序换到第一个能用的节点。原节点稳定恢复几分钟后自动切回。	每 30 秒透過節點開啟一次網頁。連續失敗 3 次後，依清單順序換到第一個可用的節點。原節點穩定恢復幾分鐘後自動切回。
+failoverHint	QforPi opens a page through the node every 30 seconds. After three failures in a row it moves to the first node in the list that works, and returns once your node has been stable for a few minutes.	每 30 秒通过节点打开一次网页。连续失败 3 次后，按列表顺序换到第一个能用的节点。原节点稳定恢复几分钟后自动切回。	每 30 秒透過節點開啟一次網頁。連續失敗 3 次後，依清單順序換到第一個可用的節點。原節點穩定恢復幾分鐘後自動切回。
 fallback	Other domains and IPs	其他域名和 IP	其他網域和 IP
 fetchAuto	Automatic	自动	自動
 fetchBy	Download through	下载方式	下載方式
@@ -62,7 +62,7 @@ hour	Time of day	更新时间点	更新時間點
 import	Import	导入	匯入
 importLink	Import link	导入链接	匯入連結
 inStandby	Standby in use	备用中	備用中
-inUse	This node is in use. Switch to another one or turn QPi off before deleting it.	节点正在使用。请先换到其他节点，或关闭 QPi 后再删除。	節點正在使用。請先換到其他節點，或關閉 QPi 後再刪除。
+inUse	This node is in use. Switch to another one or turn QforPi off before deleting it.	节点正在使用。请先换到其他节点，或关闭 QforPi 后再删除。	節點正在使用。請先換到其他節點，或關閉 QforPi 後再刪除。
 invalidGroup	This group has changed. Reload the page.	分组已变更，请刷新页面。	群組已變更，請重新整理頁面。
 invalidName	Enter a group name of 1–64 characters.	请输入 1 至 64 个字符的分组名称。	請輸入 1 至 64 個字元的群組名稱。
 ipv6	IPv6 from the LAN	局域网 IPv6	區域網路 IPv6
@@ -73,10 +73,10 @@ local	Direct DNS · IPv4	直连 DNS · IPv4	直連 DNS · IPv4
 log	Diagnostic log	诊断日志	診斷日誌
 manage	Subscriptions	管理订阅	管理訂閱
 manual	Manual	手动	手動
-moved	Your node has changed. QPi moved to the new one with the same name.	当前节点的参数变了，已换到同名的新节点。	目前節點的參數變了，已換到同名的新節點。
+moved	Your node has changed. QforPi moved to the new one with the same name.	当前节点的参数变了，已换到同名的新节点。	目前節點的參數變了，已換到同名的新節點。
 myDirect	Always direct	我的直连	我的直連
 myProxy	Always proxied	我的代理	我的代理
-needProxy	Proxy only needs QPi to be running. Turn it on or choose another way to download.	「只走代理」需要 QPi 正在运行。请先启用，或换一种下载方式。	「只走代理」需要 QPi 正在執行。請先啟用，或換一種下載方式。
+needProxy	Proxy only needs QforPi to be running. Turn it on or choose another way to download.	「只走代理」需要 QforPi 正在运行。请先启用，或换一种下载方式。	「只走代理」需要 QforPi 正在執行。請先啟用，或換一種下載方式。
 never	Never	关闭	關閉
 new	Add node	手动添加	手動新增
 noMatch	No node matches.	没有匹配的节点。	沒有符合的節點。
@@ -91,7 +91,7 @@ proxyBlocked	Blocked when proxied	走代理时禁止	走代理時禁止
 quic	Allow QUIC (UDP 443)	允许 QUIC（UDP 443）	允許 QUIC（UDP 443）
 quick	Refresh	刷新	重新整理
 refresh	Update subscription	更新订阅	更新訂閱
-reloading	Settings saved. Waiting for QPi to start…	已保存，正在等待 QPi 启动…	已儲存，正在等候 QPi 啟動…
+reloading	Settings saved. Waiting for QforPi to start…	已保存，正在等待 QforPi 启动…	已儲存，正在等候 QforPi 啟動…
 remote	Proxy DNS · IPv4	代理 DNS · IPv4	代理 DNS · IPv4
 rename	Rename	重命名	重新命名
 renamed	Group renamed.	分组已重命名。	群組已重新命名。
@@ -103,16 +103,16 @@ route	Routing	流量分流	流量分流
 ruleOrigin	Rule source	规则来源	規則來源
 saveNode	Save node	保存节点	儲存節點
 savedNode	Saved node	已保存的节点	已儲存的節點
-savedOnly	Settings saved. QPi is off.	设置已保存，QPi 当前未运行。	設定已儲存，QPi 目前未執行。
+savedOnly	Settings saved. QforPi is off.	设置已保存，QforPi 当前未运行。	設定已儲存，QforPi 目前未執行。
 saving	Saving settings…	正在保存设置…	正在儲存設定…
-service	The Pi does not answer. Reload the page or look at “systemctl status qpi”.	树莓派没有正常响应。请刷新页面，或在树莓派上查看 systemctl status qpi。	樹莓派沒有正常回應。請重新整理頁面，或在樹莓派上查看 systemctl status qpi。
+service	The Pi does not answer. Reload the page or look at “systemctl status qforpi”.	树莓派没有正常响应。请刷新页面，或在树莓派上查看 systemctl status qforpi。	樹莓派沒有正常回應。請重新整理頁面，或在樹莓派上查看 systemctl status qforpi。
 size	Up to 1 MiB and 256 nodes per group.	单个订阅最大 1 MiB，每组最多 256 个节点。	單一訂閱最大 1 MiB，每組最多 256 個節點。
 skipped	Skipped	已跳过	已略過
 snapshot	Applied copy	已应用副本	已套用副本
 source	Subscription address	订阅地址	訂閱網址
 split	Bypass mainland China	绕过大陆	繞過中國大陸
 splitHint	Mainland domains and IPs connect directly. Other traffic uses the node.	大陆域名和 IP 直连，其余走节点。	中國大陸網域和 IP 直連，其餘經過節點。
-standbyNote	%s cannot be reached. A standby node is in use. QPi returns to your node once it is stable again.	%s 连不上，已临时换到备用节点。恢复稳定后会自动切回。	%s 無法連線，已暫時換到備用節點。恢復穩定後會自動切回。
+standbyNote	%s cannot be reached. A standby node is in use. QforPi returns to your node once it is stable again.	%s 连不上，已临时换到备用节点。恢复稳定后会自动切回。	%s 無法連線，已暫時換到備用節點。恢復穩定後會自動切回。
 stopTest	Stop	停止	停止
 subscription	Subscription	订阅	訂閱
 switch	Use	使用	使用
@@ -122,7 +122,7 @@ test	Test Google	检测 Google	測試 Google
 testAll	Test all	全部测试	全部測試
 testing	Testing…	检测中…	測試中…
 threeDays	Every 3 days	每 3 天	每 3 天
-timeout	Xray did not start in time. QPi tries again in a minute.	Xray 启动超时，一分钟后重试。	Xray 啟動逾時，一分鐘後重試。
+timeout	Xray did not start in time. QforPi tries again in a minute.	Xray 启动超时，一分钟后重试。	Xray 啟動逾時，一分鐘後重試。
 try	Test	测试	測試
 udp	Proxy UDP via TPROXY	通过 TPROXY 接管 UDP	透過 TPROXY 接管 UDP
 update	Manually update GEO	手动更新 GEO	手動更新 GEO
@@ -137,10 +137,10 @@ upgradeVerify	Package verification failed. Nothing was installed.	安装包校�
 url	Enter a valid HTTPS URL or node link.	请输入有效的 HTTPS 地址或节点链接。	請輸入有效的 HTTPS 網址或節點連結。
 weekly	Every week	每周	每週
 check	Google did not return HTTPS 204 via the active node.	当前节点访问 Google 未返回 HTTPS 204。	目前節點存取 Google 未回傳 HTTPS 204。
-dnsFail	The QPi resolver returned no IPv4 address for Google.	QPi 未能解析 Google 的 IPv4 地址。	QPi 無法解析 Google 的 IPv4 位址。
+dnsFail	The QforPi resolver returned no IPv4 address for Google.	QforPi 未能解析 Google 的 IPv4 地址。	QforPi 無法解析 Google 的 IPv4 位址。
 settings	Check the DNS addresses and the other settings.	请检查 DNS 地址和其他设置。	請檢查 DNS 位址和其他設定。
 geoEntry	These rules lack a category that is needed. Current rules kept. Missing:	这份规则缺少需要的分类，已保留当前规则。缺少：	這份規則缺少需要的分類，已保留目前規則。缺少：
-core	Xray could not run. Check the node. Traffic goes out directly, and QPi tries again every minute.	Xray 无法运行，请检查节点。目前流量直连，QPi 每分钟会重试一次。	Xray 無法執行，請檢查節點。目前流量直連，QPi 每分鐘會重試一次。
+core	Xray could not run. Check the node. Traffic goes out directly, and QforPi tries again every minute.	Xray 无法运行，请检查节点。目前流量直连，QforPi 每分钟会重试一次。	Xray 無法執行，請檢查節點。目前流量直連，QforPi 每分鐘會重試一次。
 firewall	The firewall rules could not be set.	防火墙规则设置失败。	防火牆規則設定失敗。
 starting	Starting Xray…	正在启动 Xray…	正在啟動 Xray…
 waiting	Waiting for network	等待网络就绪	等待網路就緒
@@ -153,10 +153,10 @@ privacy	Links and UUIDs grant access. Keep them out of screenshots.	链接和 UU
 password	Password	管理密码	管理密碼
 login	Sign in	登录	登入
 logout	Sign out	退出登录	登出
-forgot	Forgot it? Run “sudo qpi passwd” on the Pi.	忘记密码？在树莓派上运行 sudo qpi passwd 重新设置。	忘記密碼？在樹莓派上執行 sudo qpi passwd 重新設定。
+forgot	Forgot it? Run “sudo qforpi passwd” on the Pi.	忘记密码？在树莓派上运行 sudo qforpi passwd 重新设置。	忘記密碼？在樹莓派上執行 sudo qforpi passwd 重新設定。
 wrongPassword	Wrong password.	密码不对。	密碼不對。
 tooMany	Too many wrong passwords. Wait a minute.	错误次数太多，请等一分钟再试。	錯誤次數太多，請等一分鐘再試。
-noPassword	No password yet. Run “sudo qpi passwd” on the Pi.	还没有设置密码。请在树莓派上运行 sudo qpi passwd。	尚未設定密碼。請在樹莓派上執行 sudo qpi passwd。
+noPassword	No password yet. Run “sudo qforpi passwd” on the Pi.	还没有设置密码。请在树莓派上运行 sudo qforpi passwd。	尚未設定密碼。請在樹莓派上執行 sudo qforpi passwd。
 shortPassword	Use 8 to 128 characters.	密码需要 8 到 128 个字符。	密碼需要 8 到 128 個字元。
 changePassword	Change password	修改密码	修改密碼
 oldPassword	Current password	当前密码	目前密碼
@@ -168,7 +168,7 @@ deviceCount	%s using this gateway	%s 台正在使用	%s 台正在使用
 system	System	系统	系統
 network	Network & rules	网络与规则	網路與規則
 noNode	No node selected	尚未选择节点	尚未選擇節點
-broken	The saved settings cannot be read, so nothing can be changed. Restore /etc/qpi/state.json or delete it to start over.	配置文件损坏，暂时不能修改设置。请恢复 /etc/qpi/state.json 的备份，或删除它重新开始。	設定檔損壞，暫時不能修改設定。請還原 /etc/qpi/state.json 的備份，或刪除它重新開始。
+broken	The saved settings cannot be read, so nothing can be changed. Restore /etc/qforpi/state.json or delete it to start over.	配置文件损坏，暂时不能修改设置。请恢复 /etc/qforpi/state.json 的备份，或删除它重新开始。	設定檔損壞，暫時不能修改設定。請還原 /etc/qforpi/state.json 的備份，或刪除它重新開始。
 tproxy	The kernel lacks TPROXY. On Ubuntu, install linux-modules-extra-raspi and restart the Pi.	系统内核缺少 TPROXY 模块。Ubuntu 请安装 linux-modules-extra-raspi 并重启树莓派。	系統核心缺少 TPROXY 模組。Ubuntu 請安裝 linux-modules-extra-raspi 並重新啟動樹莓派。
 rules	The rule files are missing. Run the installer again.	缺少规则文件，请重新运行安装脚本。	缺少規則檔案，請重新執行安裝指令碼。
 ownGateway	The Pi uses itself as its gateway. Give the Pi the address of the main router as its gateway.	树莓派的网关指向了自己。请把树莓派自己的网关改成主路由的 IP。	樹莓派的閘道指向了自己。請把樹莓派自己的閘道改成主路由的 IP。
@@ -200,14 +200,14 @@ ipv6Proxy	Route like IPv4	与 IPv4 一样分流	與 IPv4 一樣分流
 ipv6Block	Block	禁止	禁止
 ipv6Direct	Not managed	不接管	不接管
 ipv6None	None in this network	当前网络没有 IPv6	目前網路沒有 IPv6
-ipv6ProxyHint	QPi also becomes the IPv6 gateway of the devices that use it. Other devices are not affected. Proxied domains still get IPv4 addresses only. QPi tests whether the server of the node has IPv6.	把网关指向本机的设备，IPv6 也会自动改走本机，其他设备不受影响。走代理的域名仍只返回 IPv4 地址。QPi 会检测节点服务器有没有 IPv6，没有时只放行直连的大陆 IPv6。	把閘道指向本機的裝置，IPv6 也會自動改走本機，其他裝置不受影響。走代理的網域仍只回傳 IPv4 位址。QPi 會檢測節點伺服器有沒有 IPv6，沒有時只放行直連的中國大陸 IPv6。
-ipv6BlockHint	Devices that use QPi switch to IPv4, so nothing goes around the proxy. Sites that only have IPv6 do not open. Other devices are not affected.	使用本机的设备会改用 IPv4，避免绕过代理，只有 IPv6 的网站会打不开。其他设备不受影响。	使用本機的裝置會改用 IPv4，避免繞過代理，只有 IPv6 的網站會打不開。其他裝置不受影響。
+ipv6ProxyHint	QforPi also becomes the IPv6 gateway of the devices that use it. Other devices are not affected. Proxied domains still get IPv4 addresses only. QforPi tests whether the server of the node has IPv6.	把网关指向本机的设备，IPv6 也会自动改走本机，其他设备不受影响。走代理的域名仍只返回 IPv4 地址。QforPi 会检测节点服务器有没有 IPv6，没有时只放行直连的大陆 IPv6。	把閘道指向本機的裝置，IPv6 也會自動改走本機，其他裝置不受影響。走代理的網域仍只回傳 IPv4 位址。QforPi 會檢測節點伺服器有沒有 IPv6，沒有時只放行直連的中國大陸 IPv6。
+ipv6BlockHint	Devices that use QforPi switch to IPv4, so nothing goes around the proxy. Sites that only have IPv6 do not open. Other devices are not affected.	使用本机的设备会改用 IPv4，避免绕过代理，只有 IPv6 的网站会打不开。其他设备不受影响。	使用本機的裝置會改用 IPv4，避免繞過代理，只有 IPv6 的網站會打不開。其他裝置不受影響。
 ipv6DirectHint	Devices send IPv6 to the main router. It goes around the proxy, and sites can see your own address.	设备的 IPv6 直接走主路由，会绕过代理，网站能看到你自己的地址。	裝置的 IPv6 直接走主路由，會繞過代理，網站能看到你自己的位址。
 udpHint	With this off, QUIC is blocked so that browsers use proxied TCP, unless all traffic is direct. Other UDP travels directly.	关闭后会拦截 QUIC，让浏览器改用走代理的 TCP，全部直连时除外。其他 UDP 会直连。	關閉後會攔截 QUIC，讓瀏覽器改用走代理的 TCP，全部直連時除外。其他 UDP 會直連。
 quicHint	Best left off. Proxied QUIC is encrypted packet by packet and takes far more CPU than TCP. With it off, browsers use proxied TCP. Direct QUIC to mainland addresses is not affected when bypassing mainland China.	建议关闭。走代理的 QUIC 要逐包重新加密，占用的 CPU 比 TCP 高得多。关闭后浏览器会改用 TCP。绕过大陆时，直连大陆的 QUIC 不受影响。	建議關閉。走代理的 QUIC 要逐包重新加密，耗用的 CPU 比 TCP 高得多。關閉後瀏覽器會改用 TCP。繞過大陸時，直連大陸的 QUIC 不受影響。
-dnsTCPHint	Leave this off normally. QPi tests UDP DNS at startup. Turn it on if lookups become slow later.	平时不用打开。QPi 启动时会检测 UDP DNS，如果之后解析变慢再打开。	平時不用開啟。QPi 啟動時會檢測 UDP DNS，如果之後解析變慢再開啟。
+dnsTCPHint	Leave this off normally. QforPi tests UDP DNS at startup. Turn it on if lookups become slow later.	平时不用打开。QforPi 启动时会检测 UDP DNS，如果之后解析变慢再打开。	平時不用開啟。QforPi 啟動時會檢測 UDP DNS，如果之後解析變慢再開啟。
 resniff	Connect by the domain name	按域名重新解析目标	按網域重新解析目標
-resniffHint	Only for devices whose DNS cannot be set to the Pi and that get wrong addresses. QPi then connects to the name in the TLS handshake. Leave it off if a device runs a REALITY client of its own, because that would break.	只在设备的 DNS 没法改成本机、解析到错误地址时打开，QPi 会改用 TLS 握手里的域名连接。如果设备上还运行着自己的 REALITY 客户端，请不要打开，否则那个客户端会连不上。	只在裝置的 DNS 無法改成本機、解析到錯誤位址時開啟，QPi 會改用 TLS 交握裡的網域連線。如果裝置上還執行著自己的 REALITY 用戶端，請不要開啟，否則那個用戶端會無法連線。
+resniffHint	Only for devices whose DNS cannot be set to the Pi and that get wrong addresses. QforPi then connects to the name in the TLS handshake. Leave it off if a device runs a REALITY client of its own, because that would break.	只在设备的 DNS 没法改成本机、解析到错误地址时打开，QforPi 会改用 TLS 握手里的域名连接。如果设备上还运行着自己的 REALITY 客户端，请不要打开，否则那个客户端会连不上。	只在裝置的 DNS 無法改成本機、解析到錯誤位址時開啟，QforPi 會改用 TLS 交握裡的網域連線。如果裝置上還執行著自己的 REALITY 用戶端，請不要開啟，否則那個用戶端會無法連線。
 keepDNS	Keep the DNS server of this Pi	保留本机的 DNS 服务	保留本機的 DNS 服務
 keepDNSHint	A DNS server such as Pi-hole or AdGuard Home runs on this Pi. With this on, it goes on answering devices that ask the Pi. Set its only upstream to %s, or the routing by domain does not work.	检测到本机运行着 Pi-hole、AdGuard Home 之类的 DNS 服务。打开后，设备向本机查询 DNS 时仍由它回答。请把它的上游 DNS 只设为 %s，否则按域名分流不会生效。	偵測到本機執行著 Pi-hole、AdGuard Home 之類的 DNS 服務。開啟後，裝置向本機查詢 DNS 時仍由它回答。請把它的上游 DNS 只設為 %s，否則按網域分流不會生效。
 builtin	Installed rules	安装时的规则	安裝時的規則
@@ -221,7 +221,7 @@ ownIP	IP address of the device	设备自己的 IP	裝置自己的 IP
 exampleIP	%s.x, one that nobody uses	%s.x，选一个没人用的	%s.x，選一個沒人用的
 mask	Subnet mask	子网掩码	子網路遮罩
 gateway	Gateway / router	网关 / 路由器	閘道 / 路由器
-setup6	Nothing to do for IPv6. QPi takes over the IPv6 of a device a few seconds after it starts to use this gateway.	IPv6 不用设置。设备开始使用这个网关几秒后，QPi 会自动接管它的 IPv6。	IPv6 不用設定。裝置開始使用這個閘道幾秒後，QPi 會自動接管它的 IPv6。
+setup6	Nothing to do for IPv6. QforPi takes over the IPv6 of a device a few seconds after it starts to use this gateway.	IPv6 不用设置。设备开始使用这个网关几秒后，QforPi 会自动接管它的 IPv6。	IPv6 不用設定。裝置開始使用這個閘道幾秒後，QforPi 會自動接管它的 IPv6。
 setupNo6	This network has no IPv6, so there is nothing else to do.	当前网络没有 IPv6，不用做其他设置。	目前網路沒有 IPv6，不用做其他設定。
 using	Devices using this gateway	正在使用的设备	正在使用的裝置
 deviceHint	Shows devices that sent traffic through the Pi in the last 15 minutes. If yours is missing, check the gateway on it.	显示最近 15 分钟经过本机上网的设备。如果没有看到你的设备，请检查它的网关设置。	顯示最近 15 分鐘經過本機上網的裝置。如果沒有看到你的裝置，請檢查它的閘道設定。
