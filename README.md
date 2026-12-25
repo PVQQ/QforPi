@@ -62,6 +62,8 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QforPi/main/install.sh | sudo 
 
 以后哪台设备不想用了，把它的 IP 设置改回自动就行。也可以在管理页关掉「启用 QforPi」，设备还是经过树莓派上网，只是全部直连。
 
+代理万一跑不起来，QforPi 会先改成直连，免得全家断网。你要是宁可断网也不想直连，可以打开[严格模式](docs/routing.md#严格模式)。
+
 **树莓派关机或者断线的时候，改过网关的设备会跟着断网**，同样改回自动就能恢复。
 
 ## 升级和卸载
