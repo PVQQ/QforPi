@@ -182,7 +182,7 @@ class Api:
             self.svc.dhcp.error = ''
             self.store.save(state)
         self.svc.changed()
-        for _ in range(60):
+        for _ in range(200):        # the loop may be in the middle of a start
             if self.svc.dhcp.running == want['on'] or self.svc.dhcp.error:
                 break
             time.sleep(0.1)

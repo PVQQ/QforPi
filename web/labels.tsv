@@ -309,6 +309,7 @@ dhcpSave	Save	保存	儲存
 dhcpChecking	Looking for another DHCP server…	正在检查网络里有没有别的 DHCP…	正在檢查網路中是否有其他 DHCP…
 dhcpRuns	This Pi hands out addresses now. Reconnect your devices to the Wi-Fi.	树莓派开始分配 IP 了。把设备的 Wi-Fi 断开再连一次就会生效。	樹莓派開始分配 IP 了。將裝置的 Wi-Fi 中斷再連一次即可生效。
 dhcpStopped	Saved. This Pi does not hand out addresses.	已保存，树莓派现在不分配 IP。	已儲存，樹莓派目前不分配 IP。
+dhcpSoon	Settings saved. This takes effect in a moment.	设置已保存，稍后生效。	設定已儲存，稍後生效。
 dhcpOnConfirm	From now on all devices on this network will use the Pi, and lose their connection while it is off. Go on?	打开后，这个网络里的设备都会走树莓派，树莓派一关机就都断网。继续吗？	開啟後，此網路中的裝置都會走樹莓派，樹莓派一關機就全部斷網。要繼續嗎？
 dhcpOffConfirm	Turn DHCP on the router back on right after this. Devices cannot join the network without it. Go on?	关掉之后要马上到主路由里重新打开 DHCP，不然设备会连不上网。继续吗？	關閉後要立即到主路由重新開啟 DHCP，否則裝置會無法上網。要繼續嗎？
 dhcpDynamic	The address of this Pi comes from the router. Give the Pi a fixed address in its own system first. Address:	树莓派自己的 IP 还是主路由分配的，先在树莓派的系统里设成固定 IP。目前是	樹莓派自己的 IP 仍由主路由分配，請先在樹莓派的系統中設為固定 IP。目前是

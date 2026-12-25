@@ -521,7 +521,7 @@ function paint(next, action) {
   if (action === 'deleteNode') closeEditor();
   if (['geo', 'resetGeo'].includes(action)) message(t('rulesReady'));
   if (action === 'device') message(t('deviceSaved'));
-  if (action === 'dhcp') message(t(next.dhcp.on ? 'dhcpRuns' : 'dhcpStopped'));
+  if (action === 'dhcp') message(t(next.dhcp.running !== next.dhcp.on ? 'dhcpSoon' : next.dhcp.on ? 'dhcpRuns' : 'dhcpStopped'));
   if (action === 'restore') message([t('restored'), ...next.notes.map(([key, value]) => complaint(key, value))].join('\n'), next.notes.length > 0);
   if (['apply', 'start', 'stop', 'use'].includes(action)) {
     notify('ms'); notify('dnsMs'); pending = false;
