@@ -1,6 +1,7 @@
 """Reads geoip.dat and geosite.dat, which are protobuf lists of categories."""
 import hashlib
 import ipaddress
+import re
 
 
 def fields(data):
@@ -115,23 +116,25 @@ def network(text):
     return n.version, (int(n.network_address), int(n.broadcast_address))
 
 
-def listed(data, names, groups):
-    """Return those of the names that belong to one of the Geosite categories.
+# How a domain starts: its type, 2 with subdomains or 3 exact, and the length of its value
+DOMAIN = re.compile(rb'\x08([\x02\x03])\x12([\x01-\x7f])', re.S)
 
-    A domain is stored as its type (2 with subdomains, 3 exact) and its value, so a
-    search for those bytes finds it without reading the whole list."""
-    found = set()
+
+def listed(data, names, groups):
+    """Return those of the names that belong to one of the Geosite categories."""
+    wanted, found = {}, set()
+    for host in names:
+        parts = host.split('.')
+        for kind, value in [(3, host)] + [(2, '.'.join(parts[i:])) for i in range(len(parts) - 1)]:
+            wanted.setdefault((bytes([kind]), value.encode()), []).append(host)
     try:
         for name, entry in entries(data):
             if name not in groups:
                 continue
             entry = bytes(entry)
-            for host in names:
-                parts = host.split('.')
-                tries = [(3, host)] + [(2, '.'.join(parts[i:])) for i in range(len(parts) - 1)]
-                if any(b'\x08%c\x12%c%s' % (kind, len(value), value.encode()) in entry
-                       for kind, value in tries if len(value) < 128):
-                    found.add(host)
+            for m in DOMAIN.finditer(entry):
+                at = m.end()
+                found.update(wanted.get((m[1], entry[at:at + m[2][0]]), ()))
     except ValueError:
         pass
     return found

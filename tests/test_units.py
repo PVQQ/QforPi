@@ -414,7 +414,6 @@ class Rest(unittest.TestCase):
         self.assertNotIn(b'__LABELS__', pages['/app.js'][0])
 
 
-
 NET = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'dc:a6:32:11:22:33', 'fe80::1', ['2001:db8:1:2::5'], True)
 PHONE, TV, ROUTER = 'a4:83:e7:00:00:01', 'a4:83:e7:00:00:02', '00:11:22:33:44:55'
 
