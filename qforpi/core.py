@@ -11,6 +11,7 @@ import threading
 import time
 
 from . import RUN, USER, XRAY, Failure, config, fetch
+from .health import memory
 
 CAPS = '-all,+net_admin,+net_bind_service'
 # The transparent listeners need the first capability. The second lets replies to UDP
@@ -26,6 +27,13 @@ def owner():
         raise Failure('core', 'user') from None
 
 
+def thrift():
+    """With little memory, have Xray collect its garbage earlier once it has taken a third
+    of it. The limit is a soft one."""
+    total = memory()[0]
+    return {'GOMEMLIMIT': '%dMiB' % (total // 3 >> 20)} if 0 < total <= 1200 << 20 else {}
+
+
 def listening(uid, port, name):
     """Whether a process of this user has the port open, in one of the tables."""
     for line in open('/proc/net/' + name, encoding='ascii').readlines()[1:]:
@@ -38,8 +46,8 @@ def listening(uid, port, name):
 class Core:
     """One Xray process. build gets the folder for its sockets and returns the config."""
 
-    def __init__(self, build, assets, ended=None):
-        self.ended = ended
+    def __init__(self, build, assets, ended=None, closing=None):
+        self.ended, self.closing = ended, closing
         uid = owner()
         self.dir = tempfile.mkdtemp(prefix='x-', dir=RUN)
         os.chown(self.dir, uid, -1)
@@ -48,7 +56,7 @@ class Core:
         self.turn, self.spare = 1, []
         try:
             self.config = build(self.dir)
-            env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets}
+            env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets, **thrift()}
             self.process = subprocess.Popen([*GUARD, XRAY, 'run', '-config', 'stdin:'], stdin=subprocess.PIPE,
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd='/')
             self.reader = threading.Thread(target=self.drain, daemon=True)
@@ -65,6 +73,8 @@ class Core:
     def drain(self):
         for line in self.process.stdout:
             self.output.append(line.decode('utf8', 'replace').strip())
+        # The output closes a moment before the process is gone.
+        self.process.wait()
         if self.ended:
             self.ended()
 
@@ -91,6 +101,8 @@ class Core:
                 return
             if time.monotonic() > end:
                 raise Failure('timeout')
+            if self.closing and self.closing.is_set():
+                raise Failure('service')
             time.sleep(0.05)
 
     def stop(self):

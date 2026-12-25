@@ -12,7 +12,7 @@ import unittest
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from qforpi import Failure, config, devices, dhcp, geo, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
+from qforpi import Failure, config, core, devices, dhcp, geo, health, nodes, ra, rules, service, store, system, updates, web    # noqa: E402
 
 UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
@@ -585,6 +585,31 @@ class Backup(unittest.TestCase):
         for junk in (None, [], 'x', 3):
             with self.assertRaises(Failure):
                 store.from_backup(junk)
+
+
+class Faults(unittest.TestCase):
+    def test_health(self):
+        self.addCleanup(setattr, health, 'throttled', health.throttled)
+        self.addCleanup(setattr, health, 'seen', 0)
+        health.throttled = lambda: 0x50005
+        self.assertEqual(health.trouble(), (['power', 'slow'], ['power', 'slow']))
+        health.throttled = lambda: 0
+        self.assertEqual(health.trouble(), ([], ['power', 'slow']))
+        health.throttled = lambda: 0x50005
+        found = health.look(health.Load())
+        self.assertEqual((found['trouble'], found['before'], found['cpu']), (['power', 'slow'], [], None))
+        self.assertGreater(found['memory'][1], found['memory'][0])
+        load, text, old = health.Load(), ['cpu  100 0 100 800 0 0 0 0 0 0'], system.read
+        self.addCleanup(setattr, system, 'read', old)
+        system.read = lambda path: text[0]
+        self.assertIsNone(load.percent())
+        load.when -= 5
+        text[0] = 'cpu  150 0 150 900 0 0 0 0 0 0'
+        self.assertEqual(load.percent(), 50)
+        system.read = lambda path: 'MemTotal:         437000 kB\nMemAvailable:   200000 kB'
+        self.assertEqual(core.thrift(), {'GOMEMLIMIT': '142MiB'})
+        system.read = lambda path: 'MemTotal:        3884000 kB'
+        self.assertEqual(core.thrift(), {})
 
 
 if __name__ == '__main__':

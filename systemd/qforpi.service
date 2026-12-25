@@ -13,6 +13,8 @@ RestartSec=2
 TimeoutStopSec=20
 # QforPi stops Xray by itself, after the rules.
 KillMode=mixed
+# Should Xray run out of memory, QforPi starts it again, and its rules stay in place.
+OOMPolicy=continue
 RuntimeDirectory=qforpi
 RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
