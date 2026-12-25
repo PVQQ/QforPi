@@ -547,6 +547,13 @@ def test_devices(w):
     s = p.ok('state')
     row = next(d for d in s['devices'] if d['mac'] == mac)
     expect('its row', (row['name'], row['mode'], row['online'], row['ip']), ('Phone', 'proxy', True, lab.CLIENT))
+    # A change of the prefix of the Pi makes its rules anew. Nobody is forgotten.
+    lab.ns('pi', 'ip addr del 192.168.1.5/24 dev eth0')
+    lab.ns('pi', 'ip addr add 192.168.1.5/23 dev eth0')
+    lab.ns('pi', 'ip route replace default via 192.168.1.1')
+    time.sleep(8)
+    p.wait()
+    expect('still known after a change of the network', [d['online'] for d in p.ok('state')['devices'] if d['mac'] == mac], [True])
     expect('always proxy', c(both + ", udp('%s'), udp('%s', 443), lookup('www.baidu.com')" % (lab.MAINLAND, lab.MAINLAND)),
            '^%s \\S+ %s \\S+ %s refused %s$' % (node, node, node, lab.MAINLAND))
     expect('the other one is not affected', c(both, 'other'), normal)

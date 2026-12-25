@@ -245,9 +245,12 @@ class Service:
         return mode if mode != 'direct' and net.routed6 and net.link6 and net.global6 else ''
 
     @staticmethod
-    def devices(net):
+    def within(net, pairs):
         lan = ipaddress.ip_network(net.lan)
-        return [d for d in system.devices() if ipaddress.ip_address(d[1]) in lan]
+        return [d for d in pairs if ipaddress.ip_address(d[1]) in lan]
+
+    def devices(self, net):
+        return self.within(net, system.devices())
 
     def be_gateway(self, net, now, state):
         """The part that works without the proxy, too."""
@@ -261,14 +264,15 @@ class Service:
         dns = '' if self.own_dns else state.settings['local']
         base = (net.key(), dns, net.near6)
         if base != self.base or 'qforpi_base' not in system.tables():
-            if not self.base:
-                # Those that the service before this one has seen
-                self.clients = self.devices(net)
+            # Those that this service, or the one before it, has seen. Nothing is left in the
+            # kernel if another program has cleared the firewall.
+            known = self.devices(net) or self.within(net, self.clients)
+            if self.base:
+                self.traffic.sample(net, self.clients, clock_ready(), 0.1)
             error = system.renew(system.base_rules(net, dns))
             if error:
                 raise Failure('firewall', error.strip()[-300:])
-            if not self.base or self.base[0] == base[0]:
-                system.remember(self.clients)
+            system.remember(known)
             self.base = base
 
     # Xray and its rules
