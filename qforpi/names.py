@@ -18,10 +18,10 @@ RESOLVERS = set('1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112 208.67.
 ABROAD = set('geolocation-!cn gfw proxy google youtube github cloudflare telegram twitter netflix openai microsoft apple'.split())
 # Seconds until a name is looked up again: as its record says within these limits, after
 # an answer without an address, and after none at all. The last one doubles each time.
-LEAST, MOST, EMPTY, SILENT = 300, 3600, 600, 120
-# Servers behind a CDN change their address with every answer. The ones from before stay
-# for this long.
-KEEP = 3600
+LEAST, MOST, EMPTY, SILENT = 300, 1800, 600, 120
+# Servers behind a CDN change their address with every answer, so those from before stay
+# for this long. After that they may belong to somebody else.
+KEEP = 3900     # longer than the last try before that takes
 PER_NAME = 16
 BATCH = 64
 
@@ -34,7 +34,7 @@ class Names:
         self.due = {}           # name: when to look it up
         self.silent = {}        # name: how often in a row there was no answer
         self.server = self.first = ''
-        self.version = 0        # goes up with every new address
+        self.version = 0        # goes up with every change of the addresses
         self.memo = self.pairs = (None, None)
         self.wake = threading.Event()
         self.news = threading.Condition(self.lock)
@@ -99,6 +99,7 @@ class Names:
     def watch(self, closing):
         while not closing.is_set():
             self.wake.clear()
+            self.expire()
             now = time.monotonic()
             with self.lock:
                 # In any order, or else many dead names in a row would keep the others waiting.
@@ -112,6 +113,19 @@ class Names:
             except Exception as e:      # the next names get their turn
                 self.failed(e)
                 self.wake.wait(5)
+
+    def expire(self):
+        """Drop the addresses that were in no answer for too long. This does not wait for the
+        next answer, because there may never be one."""
+        now = time.monotonic()
+        with self.lock:
+            left = {n: {ip: when for ip, when in found.items() if now - when < KEEP} for n, found in self.known.items()}
+            left = {n: found for n, found in left.items() if found}
+            if left == self.known:
+                return
+            self.known = left
+            self.version += 1
+        self.changed()
 
     def refresh(self, names):
         """Look up some names."""
@@ -135,7 +149,7 @@ class Names:
                 if not found:
                     continue
                 old = self.known.get(name, {})
-                new = {**{ip: when for ip, when in old.items() if now - when < KEEP}, **dict.fromkeys(found, now)}
+                new = {**old, **dict.fromkeys(found, now)}
                 # The latest ones, and among those of one answer the first.
                 new = dict(sorted(new.items(), key=lambda pair: -pair[1])[:PER_NAME])
                 self.version += set(new) != set(old)

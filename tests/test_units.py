@@ -753,7 +753,7 @@ class Lookups(unittest.TestCase):
         n, asked, news, clock = self.names(answers)
         n.want(['a.net', 'b.net', 'c.net', 'd.net'], '223.5.5.5', 'b.net')
         n.refresh(list(n.due))
-        self.assertEqual({k: v - 1000 for k, v in n.due.items()}, {'a.net': 300, 'b.net': 3600, 'c.net': 600, 'd.net': 120})
+        self.assertEqual({k: v - 1000 for k, v in n.due.items()}, {'a.net': 300, 'b.net': 1800, 'c.net': 600, 'd.net': 120})
         self.assertEqual((n.version, news), (2, [1]))
         n.wait('d.net', 0)
         # The address changes. The old one stays for an hour.
@@ -761,12 +761,13 @@ class Lookups(unittest.TestCase):
         clock[0] += 300
         n.refresh(['a.net'])
         self.assertEqual(list(n.known['a.net']), ['45.0.0.9', '45.0.0.1'])
-        clock[0] += 3500
+        clock[0] += names.KEEP - 100
         n.refresh(['a.net'])
+        n.expire()
         self.assertEqual(list(n.known['a.net']), ['45.0.0.9'])
         # No answer takes nothing away. The next try takes longer each time.
         del answers['a.net']
-        for seconds in (120, 240, 480, 960, 1920, 3600, 3600):
+        for seconds in (120, 240, 480, 960, 1800, 1800):
             n.refresh(['a.net'])
             self.assertEqual((list(n.known['a.net']), n.due['a.net'] - clock[0]), (['45.0.0.9'], seconds))
         # Names that nobody needs are forgotten.
@@ -826,6 +827,40 @@ class Lookups(unittest.TestCase):
         closing.set()
         n.wake.set()
         self.assertEqual((type(news[0]), list(n.known)), (ValueError, ['a.net']))
+
+    def test_addresses_end_without_an_answer(self):
+        """The name may be gone for good, or the server silent. Neither keeps an address."""
+        for last in (([], 0), (None, 0)):
+            answers = {'a.net': (['45.0.0.1'], 60), 'b.net': (['45.0.0.2'], 60)}
+            n, asked, news, clock = self.names(answers)
+            n.want(['a.net', 'b.net'], '223.5.5.5')
+            n.refresh(['a.net', 'b.net'])
+            answers['a.net'] = last
+            state = store.State()
+            state.manual = [nodes.parse('trojan://x@a.net:443'), nodes.parse('trojan://x@b.net:443')]
+            seen = {}
+            for minute in range(1, 26 * 60):
+                clock[0] += 60
+                n.expire()
+                n.refresh([name for name, when in n.due.items() if when <= clock[0]])
+                seen[minute] = {ip for ip, _ in n.servers(state, {}, ['a.net', 'b.net'])}
+            self.assertEqual((seen[50], seen[70], seen[26 * 60 - 1]), ({'45.0.0.1', '45.0.0.2'}, {'45.0.0.2'}, {'45.0.0.2'}), last)
+
+    def test_the_thread_ends_them(self):
+        n, asked, news, clock = self.names({'a.net': (['45.0.0.1'], 60)})
+        n.want(['a.net'], '223.5.5.5')
+        n.refresh(['a.net'])
+        names.fetch.lookups = lambda wanted, server: iter([])
+        n.due['a.net'], closing = 1e9, threading.Event()
+        clock[0] += names.KEEP
+        n.wake.clear()
+        threading.Thread(target=n.watch, args=(closing,), daemon=True).start()
+        end = time.time() + 5
+        while n.known and time.time() < end:
+            time.sleep(0.01)
+        closing.set()
+        n.wake.set()
+        self.assertEqual((n.known, news), ({}, [1, 1]))
 
     def test_names_without_a_server(self):
         n, asked, news, clock = self.names({})
