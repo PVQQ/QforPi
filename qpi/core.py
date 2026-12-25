@@ -1,0 +1,207 @@
+"""Runs Xray, as a user of its own that may do nothing but open the listeners."""
+import collections
+import contextlib
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+from . import RUN, USER, XRAY, Failure, config, fetch
+
+CAPS = '-all,+net_admin,+net_bind_service'
+# The transparent listeners need the first capability. The second lets replies to UDP
+# carry the address and port that the client has asked.
+GUARD = ['setpriv', '--reuid', USER, '--regid', USER, '--clear-groups', '--inh-caps', CAPS, '--ambient-caps', CAPS,
+         '--bounding-set', CAPS]
+
+
+def owner():
+    try:
+        return pwd.getpwnam(USER).pw_uid
+    except KeyError:
+        raise Failure('core', 'user') from None
+
+
+def listening(uid, port, name):
+    """Whether a process of this user has the port open, in one of the tables."""
+    for line in open('/proc/net/' + name, encoding='ascii').readlines()[1:]:
+        f = line.split()
+        if f[1].endswith(':%04X' % port) and int(f[7]) == uid and (name.startswith('udp') or f[3] == '0A'):
+            return True
+    return False
+
+
+class Core:
+    """One Xray process. build gets the folder for its sockets and returns the config."""
+
+    def __init__(self, build, assets, ended=None):
+        self.ended = ended
+        uid = owner()
+        self.dir = tempfile.mkdtemp(prefix='x-', dir=RUN)
+        os.chown(self.dir, uid, -1)
+        self.output = collections.deque(maxlen=20)
+        self.process = None
+        try:
+            self.config = build(self.dir)
+            env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets}
+            self.process = subprocess.Popen([*GUARD, XRAY, 'run', '-config', 'stdin:'], stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd='/')
+            self.reader = threading.Thread(target=self.drain, daemon=True)
+            self.reader.start()
+            self.process.stdin.write(json.dumps(self.config).encode())
+            self.process.stdin.close()
+        except OSError:
+            self.stop()
+            raise Failure('core', self.error()) from None
+        except BaseException:
+            self.stop()
+            raise
+
+    def drain(self):
+        for line in self.process.stdout:
+            self.output.append(line.decode('utf8', 'replace').strip())
+        if self.ended:
+            self.ended()
+
+    @property
+    def alive(self):
+        return self.process is not None and self.process.poll() is None
+
+    def error(self):
+        """The reason that Xray gave for ending, which is its last line."""
+        if self.process and self.process.poll() is not None:
+            self.reader.join(1)
+        lines = [line for line in self.output if 'Failed' in line or 'failed' in line]
+        return (lines or list(self.output) or [''])[-1][-300:]
+
+    def wait(self, names, ports=(), limit=40):
+        """Wait for the listeners. ports has pairs of a port and its table in /proc."""
+        uid, end = owner(), time.monotonic() + limit
+        while True:
+            if not self.alive:
+                raise Failure('core', self.error())
+            if all(os.path.exists('%s/%s' % (self.dir, n)) for n in names) and all(listening(uid, p, t) for p, t in ports):
+                # A file appears a moment before its socket listens.
+                time.sleep(0.03)
+                return
+            if time.monotonic() > end:
+                raise Failure('timeout')
+            time.sleep(0.05)
+
+    def stop(self):
+        if self.process:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(5)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            self.process.stdout.close() if not self.reader.is_alive() else None
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def replace(self, outbounds):
+        """Give the running core another node. Connections that exist stay with the old
+        one until they end."""
+        server = '--server=unix:%s/api' % self.dir
+        tags = [o['tag'] for o in outbounds]
+        for args, data in ((['rmo', server, *tags], None), (['ado', server, 'stdin:'], json.dumps({'outbounds': outbounds}))):
+            p = subprocess.run([XRAY, 'api', *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=20)
+            if p.returncode:
+                return False
+        return True
+
+
+def accepts(n):
+    return not refuses(n)
+
+
+def refuses(n):
+    """Whether Xray takes a node. Return its complaint, or nothing."""
+    return test(config.build_probe([n], '/tmp'))
+
+
+def test(conf, assets='', xray=XRAY):
+    """Whether Xray accepts a config. Return its complaint, or nothing."""
+    env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets}
+    try:
+        p = subprocess.run([*GUARD, xray, 'run', '-test', '-config', 'stdin:'], input=json.dumps(conf), text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60, cwd='/')
+    except (OSError, subprocess.TimeoutExpired):
+        return 'xray'
+    return '' if p.returncode == 0 else (p.stdout.strip().splitlines() or ['xray'])[-1][-300:]
+
+
+# One more core takes the memory of the first, so never run two of them.
+probing = threading.Lock()
+
+
+def probe(items, pins, dns, limit=6):
+    """Open a page through each node at the same time. Return the milliseconds that
+    took, or 0 for a node that failed."""
+    if not probing.acquire(timeout=20):
+        raise Failure('busy')
+    try:
+        try:
+            return run_probe(items, pins, dns, limit)
+        except Failure:
+            # One node that Xray refuses must not hide the others.
+            if len(items) == 1:
+                raise
+        out = []
+        for n in items:
+            try:
+                out += run_probe([n], pins, dns, limit)
+            except Failure:
+                out.append(0)
+        return out
+    finally:
+        probing.release()
+
+
+def run_probe(items, pins, dns, limit):
+    core = Core(lambda sockets: config.build_probe(items, sockets, pins, dns), '')
+    out = [0] * len(items)
+    try:
+        core.wait([str(i) for i in range(len(items))], limit=15)
+
+        def one(i):
+            with contextlib.suppress(Failure):
+                out[i] = fetch.check('%s/%d' % (core.dir, i), limit)[0]
+
+        threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(items))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(limit + 2)
+        return list(out)
+    finally:
+        core.stop()
+
+
+known = {}
+
+
+def version():
+    """The version of Xray, which only changes with its file."""
+    try:
+        mark = os.stat(XRAY).st_mtime_ns
+    except OSError:
+        return ''
+    if mark not in known:
+        known.clear()
+        known[mark] = ask_version()
+    return known[mark]
+
+
+def ask_version():
+    try:
+        p = subprocess.run([XRAY, 'version'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20)
+        return p.stdout.split()[1]
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        return ''

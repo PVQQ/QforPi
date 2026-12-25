@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# QPi：把树莓派变成旁路由。用法见 https://github.com/PVQQ/QPi
+# 大括号让 bash 读完整个脚本再执行，下载到一半的脚本不会运行。
+{
+set -euo pipefail
+umask 022
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+REPO=PVQQ/QPi
+DIR=/opt/qpi
+CONF=/etc/qpi
+RULES=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
+XRAY=https://github.com/XTLS/Xray-core/releases
+# 测试过的版本。查不到最新版，或最新版不兼容时使用。
+XRAY_TESTED=26.12.22
+
+say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m注意：\033[0m%s\n' "$*" >&2; }
+told=''
+die() { printf '\033[1;31m安装失败：\033[0m%s\n' "$*" >&2; told=1; exit 1; }
+report() { if [ -n "${QPI_STATUS:-}" ]; then echo "$1" >"$QPI_STATUS"; fi; }
+
+usage() {
+    cat <<'T'
+用法：sudo bash install.sh [选项]
+
+  --port 端口        管理页端口，默认 8866
+  --iface 网卡       上网用的网卡，默认自动识别
+  --proxy 地址       下载时使用的代理，例如 http://192.168.1.10:7890
+  --mirror 地址      GitHub 加速地址，会加在下载链接前面
+  --check            只检查系统是否支持，不做任何改动
+  --uninstall        卸载，保留配置
+  --uninstall --purge  卸载并删除配置
+T
+}
+
+port='' iface='' mirror='' action=install clean='' purge=''
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --port|--iface|--proxy|--mirror|--clean) [ $# -ge 2 ] || { usage; exit 1; };;
+    esac
+    case "$1" in
+        --port) port=$2; shift;;
+        --iface) iface=$2; shift;;
+        --proxy) export https_proxy=$2 http_proxy=$2; shift;;
+        --mirror) mirror=${2%/}/; shift;;
+        --clean) clean=$2; shift;;
+        --check) action=check;;
+        --upgrade) action=upgrade;;
+        --uninstall) action=uninstall;;
+        --purge) purge=1;;
+        -h|--help) usage; exit 0;;
+        *) usage; exit 1;;
+    esac
+    shift
+done
+case "$port" in *[!0-9]*) die "端口不对：$port";; esac
+case "$iface" in *[!a-zA-Z0-9._-]*) die "网卡名不对：$iface";; esac
+[ "$(id -u)" = 0 ] || die "需要 root 权限，请在命令前加 sudo"
+
+if [ "$action" != check ]; then
+    exec 9>/run/qpi-install.lock
+    flock -n 9 || die "另一个安装或升级正在进行，请等它完成"
+fi
+
+parts='qpi web bin rules systemd VERSION LICENSE NOTICE install.sh'
+work=$(mktemp -d /var/tmp/qpi-install.XXXXXX)
+swapping='' fresh='' had=''
+finish() {
+    local code=$?
+    trap '' HUP INT TERM
+    trap - EXIT
+    set +e
+    if [ -n "$swapping" ]; then restore; fi
+    rm -rf "$work" "$DIR/new" /run/qpi/hold
+    case "$clean" in /var/tmp/qpi-upgrade-*) rm -rf "$clean";; esac
+    if [ "$code" != 0 ]; then
+        report upgradeFailed
+        if [ -z "$told" ]; then warn "安装没有完成，请根据上面的提示处理后再运行一次"; fi
+    fi
+    exit "$code"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+
+# 中途出错时，换回原来的程序和设置。
+restore() {
+    if [ -n "$had" ]; then warn "正在换回原来的版本，请稍等"; fi
+    rm -f /run/qpi/hold
+    systemctl stop qpi.service >/dev/null 2>&1
+    # 这个密码还没有显示过。
+    if [ -n "$fresh" ]; then rm -f "$CONF/auth.json"; fi
+    if [ -n "$had" ] && [ -d "$DIR/old/qpi" ]; then
+        for part in $parts; do
+            if [ -e "$DIR/old/$part" ]; then rm -rf "${DIR:?}/$part"; mv "$DIR/old/$part" "$DIR/"; fi
+        done
+        rm -rf "$DIR/old"
+        if [ -f "$work/qpi.conf" ]; then cp "$work/qpi.conf" "$CONF/qpi.conf"; else rm -f "$CONF/qpi.conf"; fi
+        if [ -f "$DIR/systemd/qpi.service" ]; then cp "$DIR/systemd/qpi.service" /etc/systemd/system/qpi.service; fi
+        systemctl daemon-reload
+        systemctl restart qpi.service
+        warn "已换回原来的版本和设置"
+    elif [ -n "$had" ]; then
+        systemctl restart qpi.service >/dev/null 2>&1
+    else
+        # 第一次安装没有成功，不留下半成品。
+        systemctl disable qpi.service >/dev/null 2>&1
+        rm -rf "$DIR" /etc/systemd/system/qpi.service /usr/local/bin/qpi
+        systemctl daemon-reload
+    fi
+}
+
+# ------------------------------------------------------------------ 卸载
+
+uninstall() {
+    systemctl disable --now qpi.service >/dev/null 2>&1 || true
+    if [ -d "$DIR/qpi" ]; then (cd "$DIR" && python3 -B -m qpi cleanup --all) || true; fi
+    rm -f /etc/systemd/system/qpi.service /usr/local/bin/qpi
+    systemctl daemon-reload
+    rm -rf "$DIR" /run/qpi /var/lib/qpi
+    if [ -n "$purge" ]; then rm -rf "$CONF"; fi
+    userdel qpi >/dev/null 2>&1 || true
+    say "已卸载。请把手机和电脑的 IP 设置改回自动（DHCP）。"
+    if [ -z "$purge" ] && [ -d "$CONF" ]; then say "配置保留在 $CONF，不需要时可以删除。"; fi
+}
+if [ "$action" = uninstall ]; then uninstall; exit 0; fi
+
+# ------------------------------------------------------------------ 检查系统
+
+ID='' ID_LIKE='' PRETTY_NAME=''
+if [ -r /etc/os-release ]; then . /etc/os-release; fi
+case " $ID $ID_LIKE " in
+    *' debian '*|*' ubuntu '*|*' raspbian '*) ;;
+    *) die "只支持 Raspberry Pi OS、Debian 和 Ubuntu，当前系统是 ${PRETTY_NAME:-未知}";;
+esac
+[ -d /run/systemd/system ] || die "系统没有使用 systemd"
+case "$(uname -m)" in
+    aarch64) asset=arm64-v8a;;
+    armv7l) asset=arm32-v7a;;
+    armv6l) asset=arm32-v6;;
+    x86_64) asset=64;;
+    *) die "不支持的处理器：$(uname -m)";;
+esac
+if [ "$(printf '%s\n5.4\n' "$(uname -r | cut -d- -f1)" | sort -V | head -n1)" != 5.4 ]; then
+    die "内核版本太旧（$(uname -r)），至少需要 5.4。请先升级系统"
+fi
+say "系统：${PRETTY_NAME}，$(uname -m)，内核 $(uname -r)"
+
+missing=()
+for pair in python3:python3 nft:nftables ip:iproute2 curl:curl setpriv:util-linux; do
+    command -v "${pair%%:*}" >/dev/null || missing+=("${pair##*:}")
+done
+[ -e /etc/ssl/certs/ca-certificates.crt ] || missing+=(ca-certificates)
+if [ "$action" = check ]; then
+    [ ${#missing[@]} = 0 ] || warn "还需要安装：${missing[*]}（正式安装时会自动装好）"
+elif [ ${#missing[@]} -gt 0 ]; then
+    say "安装需要的软件包：${missing[*]}"
+    apt-get update -qq || warn "软件源更新失败，继续尝试安装"
+    apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null || die "软件包安装失败，请检查网络和软件源"
+fi
+if command -v python3 >/dev/null; then
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Python 版本太旧，至少需要 3.9。请先升级系统"
+fi
+
+# 用一张马上删除的表，试一遍要用到的内核功能。
+kernel_works() {
+    nft -f - 2>/dev/null <<'N' || return 1
+table inet qpi_try {
+    set s { type ether_addr . ipv4_addr; flags dynamic,timeout; timeout 1s; }
+    chain a { type filter hook prerouting priority mangle; iifname "qpi-none" fib daddr type local meta l4proto tcp tproxy ip to 127.0.0.1:1 accept; }
+    chain b { type nat hook postrouting priority srcnat; oifname "qpi-none" masquerade; }
+    chain c { type nat hook prerouting priority dstnat; iifname "qpi-none" udp dport 53 dnat ip to 127.0.0.1:1; }
+    chain d { type filter hook forward priority filter; iifname "qpi-none" ct mark 1 reject with icmpx type port-unreachable; }
+}
+N
+    nft delete table inet qpi_try
+}
+if command -v nft >/dev/null && ! kernel_works; then
+    if [ "$action" != check ] && [ "$ID" = ubuntu ]; then
+        say "内核缺少防火墙模块，尝试安装 linux-modules-extra"
+        apt-get update -qq || true
+        apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 || true
+        # 这个包会跟着内核一起升级。
+        case "$(uname -r)" in *-raspi) apt-get install -y -qq linux-modules-extra-raspi >/dev/null 2>&1 || true;; esac
+    fi
+    kernel_works || die "内核缺少 nftables 或 TPROXY 模块。刚升级过系统的话，请重启树莓派后再运行一次"
+fi
+if systemctl is-active --quiet firewalld 2>/dev/null; then
+    warn "检测到 firewalld，它会拦截设备的流量。请先停用：sudo systemctl disable --now firewalld"
+fi
+# 端口被别的程序占用时，先说清楚，不要等到换完程序。
+old_port=$(sed -n 's/^PORT=//p' "$CONF/qpi.conf" 2>/dev/null || true)
+port=${port:-${old_port:-8866}}
+if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then die "端口不对：$port"; fi
+is_ours() { curl -fsSI --noproxy '*' --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -qi '^server: qpi'; }
+if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && ! is_ours; then
+    die "端口 $port 已被其他程序占用，请加上 --port 换一个，例如 --port 9000"
+fi
+if [ "$action" = check ]; then say "检查通过，可以安装。"; exit 0; fi
+
+# ------------------------------------------------------------------ 下载
+
+get() { curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 -o "$2" "$mirror$1"; }
+sum_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]:-/nonexistent}")" 2>/dev/null && pwd || true)
+if [ -n "$here" ] && [ -f "$here/qpi/__main__.py" ] && [ -f "$here/VERSION" ]; then
+    source=$here
+else
+    say "下载 QPi"
+    get "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" "$work/qpi.tgz" ||
+        die "无法从 GitHub 下载。可以用 --proxy 指定代理，或用 --mirror 指定加速地址"
+    mkdir "$work/source"
+    tar xzf "$work/qpi.tgz" -C "$work/source" --strip-components 1
+    source=$work/source
+fi
+version=$(cat "$source/VERSION")
+# 升级，或用已安装的程序改设置时，规则和 Xray 能用就不重新下载。
+keep=''
+if [ "$action" = upgrade ] || [ "$source" = "$DIR" ]; then keep=1; fi
+
+mkdir "$work/rules"
+fetch_rules() {
+    local pair name file
+    for pair in geoip.dat:geoip-lite.dat geosite.dat:geosite.dat; do
+        name=${pair%%:*} file=${pair##*:}
+        get "$RULES/$file" "$work/rules/$name" && get "$RULES/$file.sha256sum" "$work/sum" || return 1
+        [ "$(sum_of "$work/rules/$name")" = "$(cut -d' ' -f1 "$work/sum")" ] || { warn "规则校验失败"; return 1; }
+    done
+}
+if [ -z "$keep" ] || [ ! -s "$DIR/rules/geosite.dat" ]; then
+    say "下载分流规则"
+    if ! fetch_rules; then
+        [ -s "$DIR/rules/geosite.dat" ] || die "分流规则下载失败"
+        warn "分流规则下载失败，沿用原来的规则"
+        rm -rf "$work/rules"
+        cp -r "$DIR/rules" "$work/rules"
+    fi
+else
+    rm -rf "$work/rules"
+    cp -r "$DIR/rules" "$work/rules"
+fi
+
+if ! id qpi >/dev/null 2>&1; then useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qpi; fi
+# 让这个版本的 QPi 试一遍 Xray 是否接受它写的配置。
+suits() { (chmod 755 "$work" && cd "$source" && QPI_XRAY=$1 QPI_RULES=$work/rules python3 -B -m qpi selftest) 2>"$work/why"; }
+
+# 成功时把程序放在 $work/xray。
+fetch_xray() {
+    local tag=$1 want
+    get "$XRAY/download/v$tag/Xray-linux-$asset.zip.dgst" "$work/dgst" || { warn "Xray v$tag 下载失败"; return 1; }
+    want=$(sed -n 's/^SHA2-256= *\([0-9a-f]\{64\}\)[[:space:]]*$/\1/p' "$work/dgst")
+    [ -n "$want" ] || { warn "Xray v$tag 没有校验值"; return 1; }
+    get "$XRAY/download/v$tag/Xray-linux-$asset.zip" "$work/xray.zip" || { warn "Xray v$tag 下载失败"; return 1; }
+    [ "$(sum_of "$work/xray.zip")" = "$want" ] || { warn "Xray 校验失败"; return 1; }
+    python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("xray", sys.argv[2])' "$work/xray.zip" "$work" || return 1
+    chmod 755 "$work/xray"
+    suits "$work/xray" || { warn "Xray v$tag 不适用于这个版本的 QPi：$(tail -n1 "$work/why")"; rm -f "$work/xray"; return 1; }
+}
+have=$("$DIR/bin/xray" version 2>/dev/null | awk 'NR == 1 {print $2}' || true)
+if [ -n "$keep" ] && [ -n "$have" ] && suits "$DIR/bin/xray"; then
+    say "沿用 Xray-core v$have"
+else
+    # 下载地址的跳转里带有最新的版本号，不受 GitHub API 次数限制。
+    latest=$(curl -fsSI --connect-timeout 15 "$mirror$XRAY/latest/download/Xray-linux-$asset.zip.dgst" 2>/dev/null |
+        sed -n 's#^[Ll]ocation:.*/download/v\([0-9.]*\)/.*#\1#p' | tr -d '\r' | head -n1 || true)
+    [ -n "$latest" ] || warn "查不到 Xray 的最新版本"
+    # 已装的版本不比查到的旧，或者查不到时，继续使用。
+    if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -n1)" = "$have" ] && suits "$DIR/bin/xray"; then
+        say "沿用 Xray-core v$have"
+    else
+        latest=${latest:-$XRAY_TESTED}
+        say "下载 Xray-core v$latest"
+        if ! fetch_xray "$latest"; then
+            [ "$latest" != "$XRAY_TESTED" ] || die "没有装上 Xray-core，原因见上面的提示"
+            warn "改用 v$XRAY_TESTED"
+            fetch_xray "$XRAY_TESTED" || die "没有装上 Xray-core，原因见上面的提示"
+        fi
+    fi
+fi
+
+# ------------------------------------------------------------------ 安装
+
+say "安装 QPi v$version"
+mkdir -p "$DIR" "$CONF"
+chmod 700 "$CONF"
+new=$DIR/new
+rm -rf "$new"
+mkdir "$new"
+cp -r "$source/qpi" "$source/web" "$source/systemd" "$new/"
+cp "$source/VERSION" "$source/LICENSE" "$source/NOTICE" "$source/install.sh" "$new/"
+find "$new" -name __pycache__ -prune -exec rm -rf {} +
+mkdir "$new/bin" "$new/rules"
+if [ -x "$work/xray" ]; then mv "$work/xray" "$new/bin/xray"; else cp -p "$DIR/bin/xray" "$new/bin/xray"; fi
+cp "$work/rules/"* "$new/rules/"
+if [ ! -s "$new/rules/geo.json" ]; then
+    (cd "$new" && python3 -B -c '
+from qpi import updates
+import json
+files = {n: open("rules/" + n, "rb").read() for n in updates.FILES}
+json.dump(updates.describe(files), open("rules/geo.json", "w"))') || die "分流规则无法读取"
+fi
+chown -R root:root "$new"
+chmod -R u=rwX,go=rX "$new"
+
+# 从这里到新版本启动，设备的流量会等待，不会直连。出错时由 restore 恢复。
+if [ -f "$CONF/qpi.conf" ]; then cp "$CONF/qpi.conf" "$work/qpi.conf"; fi
+if [ -d "$DIR/qpi" ]; then had=1; fi
+swapping=1
+if [ -d /run/qpi ]; then touch /run/qpi/hold; fi
+systemctl stop qpi.service >/dev/null 2>&1 || true
+rm -rf "$DIR/old"
+mkdir "$DIR/old"
+for part in $parts; do
+    if [ -e "$DIR/$part" ]; then mv "$DIR/$part" "$DIR/old/"; fi
+    mv "$new/$part" "$DIR/"
+done
+rmdir "$new"
+sync
+
+set_option() {
+    touch "$CONF/qpi.conf"
+    sed -i "/^$1=/d" "$CONF/qpi.conf"
+    if [ -n "$2" ]; then echo "$1=$2" >>"$CONF/qpi.conf"; fi
+}
+set_option PORT "$port"
+if [ -n "$iface" ]; then set_option IFACE "$iface"; fi
+
+cat >/usr/local/bin/qpi <<'C'
+#!/bin/sh
+cd /opt/qpi && exec python3 -B -m qpi "$@"
+C
+chmod 755 /usr/local/bin/qpi
+cp "$DIR/systemd/qpi.service" /etc/systemd/system/qpi.service
+chmod 644 /etc/systemd/system/qpi.service
+systemctl daemon-reload
+
+password=''
+if [ ! -s "$CONF/auth.json" ]; then fresh=1; password=$(/usr/local/bin/qpi passwd --random); fi
+systemctl enable --quiet qpi.service
+systemctl restart qpi.service
+
+for _ in $(seq 60); do
+    if is_ours; then break; fi
+    sleep 1
+done
+if ! is_ours; then
+    journalctl -u qpi.service -n 15 --no-pager >&2 || true
+    die "服务没有正常启动"
+fi
+swapping=''
+rm -rf "$DIR/old" /run/qpi/hold
+report upgradeDone
+
+address=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1)
+router=$(ip -4 route show default | sed -n 's/.* via \([0-9.]*\).*/\1/p' | head -n1)
+address=${address:-树莓派的IP}
+echo
+say "安装完成"
+echo
+echo "  管理页    http://$address:$port"
+if [ -n "$password" ]; then echo "  管理密码  $password"; else echo "  管理密码  沿用原来的（忘记时运行 sudo qpi passwd）"; fi
+echo
+echo "接下来："
+echo "  1. 在管理页添加订阅或节点，选好后打开「启用 QPi」"
+echo "  2. 在主路由里给树莓派固定 IP：$address"
+echo "  3. 手机或电脑保持原来的 Wi-Fi，IP 设置改成手动："
+echo "     网关和 DNS 都填 $address（原来是 ${router:-主路由的 IP}）"
+exit 0
+}

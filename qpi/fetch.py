@@ -1,0 +1,258 @@
+"""Downloads, either directly or through the node, and checks through a node."""
+import hashlib
+import http.client
+import ipaddress
+import os
+import socket
+import ssl
+import time
+from urllib.parse import urljoin, urlsplit
+
+from . import VERSION, Failure
+
+# Services answer clients they know with a list of links.
+AGENT = 'v2rayN/7.16.0 QPi/' + VERSION
+
+
+class Connection(http.client.HTTPSConnection):
+    """HTTPS, optionally through an HTTP proxy that listens on a Unix socket."""
+
+    def __init__(self, host, port, proxy, deadline):
+        super().__init__(host, port, timeout=max(0.1, deadline - time.monotonic()), context=ssl.create_default_context())
+        self.proxy, self.deadline = proxy, deadline
+
+    def connect(self):
+        if not self.proxy:
+            # A name often has addresses that do not work from here, IPv6 above all.
+            self.timeout = min(self.timeout, 8)
+            super().connect()
+            return
+        raw = socket.socket(socket.AF_UNIX)
+        try:
+            raw.settimeout(self.timeout)
+            raw.connect(self.proxy)
+            target = '%s:%d' % ('[%s]' % self.host if ':' in self.host else self.host, self.port)
+            raw.sendall(('CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n' % (target, target)).encode())
+            head = b''
+            while b'\r\n\r\n' not in head:
+                part = raw.recv(1)
+                if not part or len(head) > 8192:
+                    raise OSError('proxy')
+                head += part
+            if head.split(b' ', 2)[1:2] != [b'200']:
+                raise OSError('proxy')
+            # Xray accepts at once. Only the handshake shows whether the node answers.
+            raw.settimeout(min(self.timeout, 8))
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+
+
+def once(url, limit, proxy, deadline, save=None):
+    """Fetch url. Return the data and the addresses that it was redirected to."""
+    hops = []
+    for _ in range(6):
+        u = urlsplit(url)
+        if u.scheme != 'https' or not u.hostname or u.username:
+            raise Failure('url')
+        if time.monotonic() > deadline:
+            raise Failure('fetch')
+        c = None
+        try:
+            c = Connection(u.hostname, u.port or 443, proxy, deadline)
+            path = (u.path or '/') + ('?' + u.query if u.query else '')
+            c.request('GET', path, headers={'User-Agent': AGENT, 'Accept': '*/*'})
+            sock = c.sock
+            r = c.getresponse()
+            if r.status in (301, 302, 303, 307, 308) and r.getheader('Location'):
+                url = urljoin(url, r.getheader('Location')).partition('#')[0]
+                hops.append(url)
+                continue
+            if r.status != 200:
+                raise Failure('fetch')
+            data, size = [], 0
+            # Python closes the socket as soon as the last byte has been read.
+            while not r.isclosed():
+                sock.settimeout(max(0.1, min(20, deadline - time.monotonic())))
+                part = r.read1(1 << 16)
+                if not part:
+                    break
+                size += len(part)
+                if size > limit:
+                    raise Failure('size')
+                if time.monotonic() > deadline:
+                    raise Failure('fetch')
+                if save:
+                    save.write(part)
+                else:
+                    data.append(part)
+            if r.length:
+                raise Failure('fetch')
+            return b''.join(data), hops
+        except (OSError, http.client.HTTPException, ValueError, UnicodeError):
+            raise Failure('fetch') from None
+        finally:
+            if c:
+                c.close()
+    raise Failure('fetch')
+
+
+class Route:
+    """How downloads leave the Pi. The proxy is a socket that leads to the node, or
+    empty while the service is off."""
+
+    def __init__(self, mode, proxy, limit):
+        self.mode, self.proxy, self.limit = mode, proxy, limit
+
+    def get(self, url, limit, save=None):
+        """In auto mode the node goes first, because it reaches more. But a server that
+        moved is the very reason to update a subscription, so a direct try comes next."""
+        end = time.monotonic() + self.limit
+        if self.mode == 'proxy' and not self.proxy:
+            raise Failure('needProxy')
+        if self.mode != 'direct' and self.proxy:
+            try:
+                share = self.limit if self.mode == 'proxy' else self.limit * 0.6
+                return once(url, limit, self.proxy, time.monotonic() + share, save)
+            except Failure as e:
+                if self.mode == 'proxy' or e.key != 'fetch':
+                    raise
+                if save:
+                    save.seek(0)
+                    save.truncate()
+        return once(url, limit, '', end, save)
+
+
+def check(path, limit, host='www.google.com'):
+    """Open a page of Google through a listener that leads there by way of a node.
+    Return the milliseconds, the HTTP status and the TLS version."""
+    start = time.monotonic()
+    left = lambda: max(0.01, limit - (time.monotonic() - start))
+    try:
+        with socket.socket(socket.AF_UNIX) as raw:
+            raw.settimeout(left())
+            raw.connect(path)
+            with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as s:
+                s.settimeout(left())
+                s.sendall(('GET /generate_204 HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' % host).encode())
+                head = b''
+                while b'\r\n' not in head:
+                    s.settimeout(left())
+                    part = s.recv(1024)
+                    if not part:
+                        break
+                    head += part
+                status = head.split(b' ', 2)[1:2]
+                if status != [b'204']:
+                    raise Failure('check')
+                return max(1, int((time.monotonic() - start) * 1000)), 204, s.version()
+    except (OSError, ValueError):
+        raise Failure('check') from None
+
+
+QUERY = b'\x51\x50\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x06google\x03com\x00\x00\x01\x00\x01'
+
+
+def is_reply(data):
+    return len(data) >= 12 and data[:2] == QUERY[:2] and data[2] & 0x80
+
+
+def udp_dns(address, tries=2, wait=2.0):
+    """Whether any DNS reply comes back in time. Return the last one."""
+    family = socket.AF_INET6 if ':' in address[0] else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as s:
+        s.settimeout(wait)
+        for _ in range(tries):
+            try:
+                s.sendto(QUERY, address)
+                data = s.recv(1500)
+                if is_reply(data):
+                    return data
+            except OSError:
+                continue
+    return b''
+
+
+def tcp_dns(path, tries=2, wait=4.0):
+    """The same over TCP. A connection alone proves nothing, because Xray accepts it
+    before it knows."""
+    for _ in range(tries):
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(wait)
+                s.connect(path)
+                s.sendall(len(QUERY).to_bytes(2, 'big') + QUERY)
+                data = b''
+                while len(data) < 14:
+                    part = s.recv(1500)
+                    if not part:
+                        break
+                    data += part
+                if is_reply(data[2:]):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def lookup(name, server, wait=1.5):
+    """Ask one DNS server for the addresses of a name. Return IPv4 before IPv6."""
+    try:
+        labels = b''.join(bytes([len(p)]) + p for p in name.encode('ascii').split(b'.'))
+    except (UnicodeError, ValueError):
+        return []
+    found = []
+    for kind in (1, 28):
+        query = os.urandom(2) + b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + labels + b'\x00' + bytes([0, kind, 0, 1])
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(wait)
+            for _ in range(2):
+                try:
+                    s.connect((server, 53))
+                    s.send(query)
+                    reply = s.recv(4096)
+                except OSError:
+                    continue
+                if reply[:2] == query[:2]:
+                    found += addresses(reply, kind)
+                    break
+    return found
+
+
+def addresses(reply, wanted=1):
+    """The addresses in a DNS reply: IPv4 for the type 1, IPv6 for 28."""
+    found, pos = [], 12
+    try:
+        questions, answers = int.from_bytes(reply[4:6], 'big'), int.from_bytes(reply[6:8], 'big')
+
+        def skip(pos):
+            while reply[pos]:
+                if reply[pos] & 0xC0:
+                    return pos + 2
+                pos += reply[pos] + 1
+            return pos + 1
+
+        for _ in range(questions):
+            pos = skip(pos) + 4
+        for _ in range(answers):
+            pos = skip(pos)
+            kind, size = int.from_bytes(reply[pos:pos + 2], 'big'), int.from_bytes(reply[pos + 8:pos + 10], 'big')
+            if kind == wanted and size == {1: 4, 28: 16}[wanted] and pos + 10 + size <= len(reply):
+                found.append(str(ipaddress.ip_address(reply[pos + 10:pos + 10 + size])))
+            pos += 10 + size
+    except IndexError:
+        pass
+    return found
+
+
+def certificate(host, port, name):
+    """The SHA-256 of the certificate that a server shows, without checking it."""
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), 6) as raw:
+            with context.wrap_socket(raw, server_hostname=name or None) as s:
+                return hashlib.sha256(s.getpeercert(True)).hexdigest()
+    except (OSError, ValueError):
+        raise Failure('noCert') from None

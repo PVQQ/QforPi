@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.9', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -W error -m compileall -q qpi tests
+      - run: python -m unittest discover -s tests
+      - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh
+
+  network:
+    name: Network tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install what the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables radvd openssl iptables
+          sudo systemctl disable --now radvd || true
+          sudo modprobe -a nft_tproxy br_netfilter || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          sudo useradd --system qpi
+          mkdir -p /tmp/t/rules && cd /tmp/t
+          tag=$(sed -n 's/^XRAY_TESTED=//p' "$GITHUB_WORKSPACE/install.sh")
+          curl -fsSL -O "https://github.com/XTLS/Xray-core/releases/download/v$tag/Xray-linux-64.zip"
+          curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v$tag/Xray-linux-64.zip.dgst" | sed -n 's/^SHA2-256= *//p' | sed 's/$/  Xray-linux-64.zip/' | sha256sum -c
+          unzip -q Xray-linux-64.zip xray
+          rules=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
+          curl -fsSL -o rules/geoip.dat $rules/geoip-lite.dat
+          curl -fsSL -o rules/geosite.dat $rules/geosite.dat
+      - name: Run the gateway between clients, a router, a node and a small internet
+        run: sudo python3 -B tests/network.py /tmp/t/xray /tmp/t/rules

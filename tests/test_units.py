@@ -1,0 +1,408 @@
+"""Everything that needs no network. Run with: python3 -m unittest discover -s tests"""
+import base64
+import ipaddress
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+folder = tempfile.mkdtemp()
+os.environ.update(QPI_HOME=folder, QPI_RUN=folder, QPI_DATA=folder, QPI_RULES=folder)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qpi import Failure, config, geo, nodes, ra, store, system, updates, web    # noqa: E402
+
+UID = '5783a3e7-e373-51cd-8642-c83782b807c5'
+KEY = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip('=')
+REALITY = 'vless://%s@example.com:443?security=reality&pbk=%s&sid=ab&sni=www.apple.com&flow=xtls-rprx-vision&type=tcp#Tokyo' % (UID, KEY)
+
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def skipped(link):
+    try:
+        nodes.parse(link)
+    except nodes.Skip as e:
+        return str(e)
+
+
+class Nodes(unittest.TestCase):
+    def test_vless(self):
+        n = nodes.parse(REALITY)
+        self.assertEqual((n['type'], n['host'], n['port'], n['name'], n['net'], n['security']), ('vless', 'example.com', 443, 'Tokyo', 'raw', 'reality'))
+        out = nodes.outbound(n, 'proxy', quic=True, timeout=10000)
+        self.assertEqual(out['settings']['flow'], 'xtls-rprx-vision-udp443')
+        self.assertEqual(out['streamSettings']['realitySettings']['password'], KEY)
+        self.assertEqual(out['streamSettings']['sockopt'], {'domainStrategy': 'UseIPv4v6', 'tcpUserTimeout': 10000})
+        # Names do not count, everything else does.
+        self.assertEqual(nodes.parse(REALITY.replace('Tokyo', 'Osaka'))['id'], n['id'])
+        self.assertNotEqual(nodes.parse(REALITY.replace('sid=ab', 'sid=cd'))['id'], n['id'])
+
+    def test_what_cannot_work(self):
+        self.assertEqual(skipped('vless://%s@8.8.8.8:80?type=tcp' % UID), 'plain')
+        self.assertIsNone(skipped('vless://%s@192.168.1.9:80?type=tcp' % UID))
+        self.assertEqual(skipped('trojan://x@8.8.8.8:80?security=none'), 'plain')
+        self.assertEqual(skipped(REALITY.replace('type=tcp', 'type=ws')), 'transport')
+        self.assertEqual(skipped(REALITY.replace('type=tcp', 'type=quic')), 'transport')
+        for change in (('sid=ab', 'sid=abc'), (KEY, 'short'), ('sni=www.apple.com', ''), (UID, 'x'), (':443', ':0'), ('example.com', 'exa mple')):
+            self.assertEqual(skipped(REALITY.replace(*change)), 'invalid', change)
+        for link in ('tuic://a@b.com:1', 'ssr://abc', 'anytls://a@b.com:1', 'hysteria://a.com:1?auth=x'):
+            self.assertEqual(skipped(link), 'protocol', link)
+        self.assertEqual(skipped('ss://%s@a.com:1' % b64('rc4-md5:x')), 'protocol')
+        self.assertEqual(skipped('ss://%s@a.com:1?plugin=obfs-local%%3Bobfs%%3Dhttp' % b64('aes-128-gcm:x')), 'transport')
+        self.assertEqual(skipped('ss://%s@a.com:1' % b64('2022-blake3-aes-128-gcm:' + b64('short'))), 'invalid')
+
+    def test_vmess(self):
+        v = {'v': '2', 'ps': '香港', 'add': '1.2.3.4', 'port': 443, 'id': UID, 'aid': 0, 'net': 'ws', 'type': 'none', 'host': 'cdn.example.com', 'path': '/a?ed=2048', 'tls': 'tls'}
+        n = nodes.parse('vmess://' + b64(json.dumps(v)))
+        self.assertEqual((n['name'], n['port'], n['sni'], n['cipher']), ('香港', 443, 'cdn.example.com', 'auto'))
+        self.assertEqual(nodes.outbound(n, 'x')['streamSettings']['wsSettings'], {'path': '/a?ed=2048', 'host': 'cdn.example.com'})
+        self.assertEqual(skipped('vmess://' + b64(json.dumps({**v, 'net': 'h2'}))), 'transport')
+        self.assertEqual(nodes.parse('vmess://%s@example.com:443?type=grpc&serviceName=x&security=tls' % UID)['service'], 'x')
+
+    def test_shadowsocks(self):
+        want = ('1.2.3.4', 8388, 'aes-256-gcm', 'p:w@d')
+        read = lambda link: (lambda n: (n['host'], n['port'], n['method'], n['password']))(nodes.parse(link))
+        self.assertEqual(read('ss://%s@1.2.3.4:8388#x' % b64('aes-256-gcm:p:w@d').rstrip('=')), want)
+        self.assertEqual(read('ss://%s#x' % b64('aes-256-gcm:p:w@d@1.2.3.4:8388')), want)
+        self.assertEqual(read('ss://aes-256-gcm:p%3Aw%40d@1.2.3.4:8388/#x'), want)
+        two = ':'.join([b64('0' * 16), b64('1' * 16)])
+        self.assertEqual(nodes.parse('ss://%s@1.2.3.4:1' % b64('2022-blake3-aes-128-gcm:' + two))['password'], two)
+
+    def test_hysteria(self):
+        n = nodes.parse('hysteria2://user:pa%40ss@example.com:443,5000-6000/?obfs=salamander&obfs-password=x&insecure=1&upmbps=50#a')
+        self.assertEqual((n['port'], n['ports'], n['password'], n['insecure'], n['sni']), (443, '443,5000-6000', 'user:pa@ss', '1', 'example.com'))
+        s = nodes.outbound(n, 'x')['streamSettings']
+        self.assertEqual([m['type'] for m in s['finalmask']['udp']], ['salamander', 'udphop'])
+        self.assertEqual(s['finalmask']['quicParams'], {'congestion': 'brutal', 'brutalUp': '50 mbps'})
+        self.assertNotIn('pinnedPeerCertSha256', s['tlsSettings'])
+        n = nodes.parse('hy2://x@example.com?pinSHA256=' + ':'.join(['AB'] * 32))
+        self.assertEqual((n['port'], n['pcs'], n.get('insecure')), (443, 'ab' * 32, None))
+        self.assertEqual(skipped('hy2://x@example.com:443,70000'), 'invalid')
+
+    def test_wireguard(self):
+        key = base64.b64encode(bytes(range(200, 232))).decode()
+        n = nodes.parse('wireguard://%s@[2606:4700::1]:2408?publickey=%s&address=172.16.0.2/32,2606:4700:110::2/128&reserved=1,2,3' % (key.replace('/', '%2F').replace('+', '%2B'), key.replace('+', '%2B')))
+        s = nodes.outbound(n, 'x')['settings']
+        self.assertEqual((s['secretKey'], s['address'], s['reserved'], s['peers'][0]['endpoint']),
+                         (key, ['172.16.0.2', '2606:4700:110::2'], [1, 2, 3], '[2606:4700::1]:2408'))
+        self.assertTrue(nodes.shares_connection(n))
+
+    def test_others(self):
+        n = nodes.parse('socks://%s@1.2.3.4:1080#s' % b64('u:p'))
+        self.assertEqual(nodes.outbound(n, 'x')['settings'], {'address': '1.2.3.4', 'port': 1080, 'user': 'u', 'pass': 'p'})
+        n = nodes.parse('trojan://p%40w@example.com:443?type=ws&host=a.example.com&path=%2Fx&allowInsecure=1')
+        self.assertEqual((n['security'], n['sni'], n['insecure'], n['password']), ('tls', 'a.example.com', '1', 'p@w'))
+        pins = {nodes.server_key(n): 'cd' * 32}
+        self.assertEqual(nodes.outbound(n, 'x', pins=pins)['streamSettings']['tlsSettings']['pinnedPeerCertSha256'], 'cd' * 32)
+        own = nodes.normalize({'type': 'json', 'name': 'x', 'json': json.dumps({'tag': 'a', 'protocol': 'vless', 'settings': {'address': 'A.example.com', 'port': 1}})})
+        self.assertEqual((own['host'], nodes.outbound(own, 'proxy')['tag']), ('a.example.com', 'proxy'))
+        for bad in ('{"protocol":"freedom","settings":{}}', '[]', 'x', '{"protocol":"vless","settings":{},"streamSettings":{"sockopt":{"dialerProxy":"direct"}}}'):
+            with self.assertRaises(nodes.Skip):
+                nodes.normalize({'type': 'json', 'json': bad})
+
+    def test_lists(self):
+        text = '\n'.join([REALITY, REALITY, '# note', 'junk', 'ssr://x', 'trojan://x@1.1.1.1:1?security=none', 'vless://broken'])
+        for body in (text, b64(text), '\ufeff' + b64(text).rstrip('='), b64(text).encode()):
+            found, why = nodes.parse_all(body)
+            self.assertEqual((len(found), why), (1, {'protocol': 1, 'plain': 1, 'invalid': 1}))
+        for body in ('', 'hello', '<html>', b64('nothing')):
+            with self.assertRaises(Failure):
+                nodes.parse_all(body)
+
+    def test_nothing_dangerous(self):
+        """A subscription cannot bring what only the user may type."""
+        own = json.dumps({'protocol': 'vless', 'settings': {'address': 'a.com', 'port': 1}})
+        self.assertEqual(len(nodes.parse_all(own, own=True)[0]), 1)
+        for body in (own, b64(own), '{"a":' * 5000):
+            with self.assertRaises(Failure):
+                nodes.parse_all(body)
+        base = 'vless://%s@a.com:443?security=tls&type=xhttp&extra=' % UID
+        self.assertIsNone(skipped(base + '{"xPaddingBytes":"1-2"}'))
+        for extra in ('{"downloadSettings":{"tlsSettings":{"MasterKeyLog":"/x"}}}', '{"downloadSettings":{"sockopt":{"DialerProxy":"direct"}}}',
+                      '{"downloadSettings":{"tlsSettings":{"ma\u017fterKeyLog":"/x"}}}', '[' * 4000, '3'):
+            self.assertEqual(skipped(base + extra), 'invalid', extra[:60])
+        self.assertEqual(skipped('hy2://x@a.com?fm={"udp":[{"type":"noise","settings":{"Script":"x"}}]}'), 'invalid')
+        wg = {'type': 'json', 'json': json.dumps({'protocol': 'WireGuard', 'settings': {'NoKernelTun': False, 'peers': [{'endpoint': '1.2.3.4:5'}]}})}
+        n = nodes.normalize(wg)
+        self.assertEqual((json.loads(n['json'])['settings']['noKernelTun'], 'NoKernelTun' in n['json'], n['port']), (True, False, 5))
+        for bad in ({'streamSettings': 'x'}, {'streamSettings': {'sockopt': {'DIALERPROXY': 'direct'}}}, {'settings': {'peers': [3]}, 'protocol': 'wireguard'}):
+            with self.assertRaises(nodes.Skip):
+                nodes.normalize({'type': 'json', 'json': json.dumps({'protocol': 'vless', 'settings': {}, **bad})})
+
+    def test_forgiving(self):
+        self.assertEqual(nodes.parse(REALITY.replace(UID, UID.replace('-', '')))['uuid'], UID)
+        self.assertNotIn('fp', nodes.parse(REALITY.replace('sid=ab', 'sid=ab&fp=none')))
+        self.assertNotIn('flow', nodes.parse('vless://%s@a.com:443?security=tls&type=ws&flow=xtls-rprx-vision' % UID))
+
+    def test_names_do_not_leak(self):
+        for name in ('', 'x' + UID, 'https://a', 'a\nb'):
+            self.assertEqual(nodes.label(name, nodes.parse(REALITY)), 'VLESS · 443')
+
+    def test_strange_input(self):
+        """Nothing that a subscription contains may raise anything but Skip."""
+        import random
+        random.seed(1)
+        seeds = [REALITY, 'ss://' + b64('aes-128-gcm:x@a.com:1'), 'vmess://' + b64('{"add":[],"port":{},"id":1}'), 'hy2://[::1]:x/?a=%zz', 'wireguard://a@b:1', 'socks://@:']
+        for _ in range(4000):
+            s = list(random.choice(seeds))
+            for _ in range(random.randint(0, 6)):
+                s[random.randrange(len(s))] = random.choice('@:/?#%[]&=-,\\"\x00é漢 0')
+            try:
+                nodes.parse_all(''.join(s))
+            except Failure:
+                pass
+
+
+class Config(unittest.TestCase):
+    def build(self, link=REALITY, **change):
+        s = config.check({**config.DEFAULTS, **change})
+        return s, config.build(nodes.parse(link), s, '192.168.1.5', '/run/x', ['a.example.com'], '192.168.1.1', change.get('six', 'proxy'))
+
+    def test_check(self):
+        for bad in ({'local': '::1'}, {'local': '127.0.0.1'}, {'remote': 'x'}, {'mode': 'x'}, {'hour': 24}, {'udp': 1}, {'direct': 'a b'}, {'direct': 'geoip:cn@x'},
+                    {'proxy': 'geosite:'}, {'geoipURL': 'http://a.com/x'}, {'geositeURL': 'https://u@a.com/x'}, {'direct': ' '.join(['a.com'] * 513)}):
+            with self.assertRaises(Failure, msg=str(bad)):
+                config.check(bad)
+        self.assertEqual(config.entries('Example.com 1.2.3.4/8 2001:db8::1 geosite:google@cn geoip:telegram'),
+                         (['domain:example.com', 'geosite:google@cn'], ['1.0.0.0/8', '2001:db8::1/128', 'geoip:telegram']))
+
+    def test_routes(self):
+        s, c = self.build(proxy='a.com 9.9.9.0/24', direct='geosite:apple')
+        rules = [(r.get('inboundTag') or r.get('domain') or r.get('ip') or 'rest', r.get('network', ''), r['outboundTag']) for r in c['routing']['rules']]
+        self.assertEqual(rules, [
+            (['resolver', 'resolver6'], '', 'dns'), (['relay', 'check', 'check6'], '', 'proxy'), (['check-dns', 'foreign-dns'], '', 'proxy-dns'),
+            (['local-dns'], '', 'direct'), (['geoip:private'], '', 'direct'),
+            (['domain:a.com'], 'udp', 'proxy-udp'), (['domain:a.com'], 'tcp,udp', 'proxy'), (['9.9.9.0/24'], 'udp', 'proxy-udp'), (['9.9.9.0/24'], 'tcp,udp', 'proxy'),
+            (['geosite:apple'], 'tcp,udp', 'direct'), (['geosite:cn'], 'tcp,udp', 'direct'), (['geoip:cn'], 'tcp,udp', 'direct'),
+            ('rest', 'udp', 'proxy-udp'), ('rest', 'tcp,udp', 'proxy')])
+        self.assertEqual(c['dns']['servers'][-1]['address'], 'tcp://1.1.1.1')
+        # The server of the node is looked up before any rule that leads through the node.
+        self.assertEqual([(d['address'], d['domains'][0]) for d in c['dns']['servers'][:3]],
+                         [('192.168.1.1', 'domain:lan'), ('223.5.5.5', 'full:a.example.com'), ('1.1.1.1', 'domain:a.com')])
+        self.assertEqual({o['tag'] for o in c['outbounds']}, {'proxy', 'proxy-udp', 'proxy-dns', 'direct', 'dns'})
+
+    def test_one_connection(self):
+        """Nodes that share a connection have one outbound, and nothing refers to others."""
+        _, c = self.build('hy2://x@example.com')
+        tags = {o['tag'] for o in c['outbounds']}
+        self.assertEqual(tags, {'proxy', 'direct', 'dns'})
+        self.assertLessEqual({r['outboundTag'] for r in c['routing']['rules']}, tags)
+
+    def test_quic_and_dns(self):
+        s = config.DEFAULTS
+        self.assertEqual([config.proxy_dns({**s, **c}) for c in ({}, {'udp': False}, {'dnsTCP': True}, {'mode': 'custom', 'fallback': 'direct'}, {'mode': 'custom', 'fallback': 'direct', 'proxy': 'a.com'})],
+                         ['udp', 'tcp', 'tcp', 'off', 'udp'])
+        self.assertEqual([config.allows_quic({**s, **c}) for c in ({}, {'quic': True}, {'quic': True, 'udp': False})], [False, True, False])
+
+
+def rule_file(kind, items):
+    """Write a rule file: {name: values}."""
+    size = lambda n: bytes([n]) if n < 128 else bytes([n & 127 | 128, n >> 7])
+    field = lambda n, data: bytes([n << 3 | 2]) + size(len(data)) + data
+    out = b''
+    for name, values in items.items():
+        body = field(1, name.upper().encode() if name != 'lower' else name.encode())
+        for v in values:
+            if kind == 'ip':
+                n = ipaddress.ip_network(v)
+                body += field(2, field(1, n.network_address.packed) + bytes([2 << 3, n.prefixlen]))
+            else:
+                t, _, value = v.partition(':')
+                body += field(2, (bytes([8, int(t)]) if int(t) else b'') + field(2, value.encode()))
+        out += field(1, body)
+    return out
+
+
+class Geo(unittest.TestCase):
+    ip = rule_file('ip', {'CN': ['1.0.1.0/24', '1.0.2.0/23', '1.0.8.0/21', '2400::/12'], 'private': ['10.0.0.0/8'], 'telegram': ['1.0.9.0/24']})
+
+    def test_ranges(self):
+        text = lambda pairs: [str(ipaddress.ip_address(a)) + '-' + str(ipaddress.ip_address(b)) for a, b in pairs]
+        s = {**config.DEFAULTS}
+        four, six = config.kernel_ranges(s, self.ip)
+        self.assertEqual(text(four), ['1.0.1.0-1.0.3.255', '1.0.8.0-1.0.15.255'])
+        self.assertEqual(text(six), ['2400::-240f:ffff:ffff:ffff:ffff:ffff:ffff:ffff'])
+        four, six = config.kernel_ranges({**s, 'proxy': '1.0.2.5 geoip:telegram 2400:3200::/32'}, self.ip)
+        self.assertEqual(text(four), ['1.0.1.0-1.0.2.4', '1.0.2.6-1.0.3.255', '1.0.8.0-1.0.8.255', '1.0.10.0-1.0.15.255'])
+        self.assertEqual(len(six), 2)
+        self.assertEqual(config.kernel_ranges({**s, 'proxy': 'a.com'}, self.ip), ([], []))
+        with self.assertRaises(ValueError):
+            geo.ranges(self.ip[:-3], 'nothing')
+
+    def test_subtract(self):
+        self.assertEqual(geo.subtract([(0, 9), (20, 29)], [(0, 0), (5, 21), (29, 40)]), [(1, 4), (22, 28)])
+        self.assertEqual(geo.subtract([(0, 9), (20, 29)], [(3, 3)]), [(0, 2), (4, 9), (20, 29)])
+        self.assertEqual(geo.subtract([(5, 9)], [(0, 20)]), [])
+
+    def test_domains(self):
+        data = rule_file('site', {'CN': ['2:qq.com'], 'gfw': ['2:google.com', '3:only.example.org', '0:word', '1:^x$'], 'lower': ['2:x.com']})
+        self.assertEqual(geo.categories(data), {'cn', 'gfw'})
+        self.assertEqual(geo.categories(data + b'junk'), set())
+        names = ['www.google.com', 'google.com', 'notgoogle.com', 'only.example.org', 'a.only.example.org', 'www.qq.com']
+        self.assertEqual(geo.listed(data, names, {'gfw'}), {'www.google.com', 'google.com', 'only.example.org'})
+
+
+class Store(unittest.TestCase):
+    def state(self):
+        s = store.State()
+        g = s.new_group('https://a.example.com/sub')
+        s.store_group(g, '\n'.join([REALITY, REALITY.replace('sid=ab#', 'sid=cd#').replace('Tokyo', 'Osaka').replace('sid=ab', 'sid=cd')]))
+        return s, g
+
+    def test_groups(self):
+        s, g = self.state()
+        self.assertEqual((g['name'], len(g['nodes'])), ('a.example.com', 2))
+        with self.assertRaises(Failure):
+            s.new_group('https://a.example.com/sub')
+        self.assertEqual(s.new_group('https://a.example.com/other')['name'], 'a.example.com (2)')
+        for bad in ('手动', 'a.example.com', '', 'x' * 65):
+            with self.assertRaises(Failure):
+                s.check_name(bad)
+
+    def test_follow(self):
+        s, g = self.state()
+        s.choose(g['nodes'][0])
+        moved, _ = s.store_group(g, REALITY.replace(':443', ':8443'))
+        self.assertTrue(moved)
+        self.assertEqual((s.node['port'], s.settings['selected']), (8443, g['nodes'][0]['id']))
+        moved, _ = s.store_group(g, REALITY.replace('Tokyo', 'Paris'))
+        self.assertFalse(moved)
+        self.assertEqual(s.node['name'], 'Tokyo')
+        self.assertEqual(s.find(s.node['id'])[0], s.node)
+
+    def test_in_use(self):
+        s, g = self.state()
+        s.choose(g['nodes'][0])
+        s.enabled = True
+        with self.assertRaises(Failure):
+            s.delete_group(g['id'], '')
+        s.enabled = False
+        with self.assertRaises(Failure):
+            s.delete_group(g['id'], g['nodes'][1]['id'])
+        s.delete_group(g['id'], '')
+        self.assertEqual((s.node, s.settings['selected'], s.groups), ({}, '', []))
+
+    def test_edit(self):
+        s, g = self.state()
+        n = nodes.normalize({**g['nodes'][0], 'name': 'Mine', 'port': 1443})
+        s.save_node(g['nodes'][0]['id'], n, '')
+        self.assertEqual((len(g['nodes']), [m['name'] for m in s.manual]), (2, ['Mine']))
+        again = nodes.normalize({**n, 'name': 'Renamed'})
+        s.save_node(n['id'], again, '')
+        self.assertEqual([m['name'] for m in s.manual], ['Renamed'])
+        s.choose(again)
+        s.save_node(again['id'], nodes.normalize({**again, 'port': 2443}), again['id'])
+        self.assertEqual(len(s.manual), 2)
+
+    def test_disk(self):
+        a = store.Store()
+        s = a.read()
+        s.enabled = True
+        a.save(s)
+        self.assertTrue(store.Store().read().enabled)
+        self.assertEqual(os.stat(a.path).st_mode & 0o777, 0o600)
+        with open(a.path, 'w') as f:
+            f.write('{broken')
+        b = store.Store()
+        self.assertTrue(b.broken)
+        with self.assertRaises(Failure):
+            b.save(b.read())
+        os.unlink(a.path)
+
+
+class Rest(unittest.TestCase):
+    def test_due(self):
+        at = lambda *t: time.mktime(t + (0, 0, 0, -1))
+        now = at(2026, 5, 10, 12, 0)
+        self.assertTrue(updates.due(at(2026, 5, 10, 3, 0), 1, 4, now))
+        self.assertFalse(updates.due(at(2026, 5, 10, 5, 0), 1, 4, now))
+        self.assertFalse(updates.due(at(2026, 5, 9, 5, 0), 3, 4, now))
+        self.assertTrue(updates.due(at(2026, 5, 8, 3, 0), 3, 4, now))
+        self.assertFalse(updates.due(0, 0, 4, now))
+        early = at(2026, 5, 10, 2, 0)
+        self.assertFalse(updates.due(at(2026, 5, 9, 5, 0), 1, 4, early))
+
+    def test_automatic(self):
+        """What is due is fetched once, and saved."""
+        import types
+        ask, updates.core.accepts = updates.core.accepts, lambda n: n['port'] != 9443
+        self.addCleanup(setattr, updates.core, 'accepts', ask)
+        updates.tried.clear()
+        s = store.Store()
+        state = s.read()
+        g = state.new_group('https://a.example.com/sub')
+        state.store_group(g, REALITY)
+        state.choose(g['nodes'][0])
+        g['updated'] = 1
+        state.settings.update(nodesEvery=1, geoEvery=0)
+        s.save(state)
+        asked, told, events = [], [], []
+
+        def get(url, limit):
+            asked.append(url)
+            return REALITY.replace(':443', ':8443').encode(), []
+        svc = types.SimpleNamespace(store=s, status='off', route=lambda *_: types.SimpleNamespace(get=get),
+                                    changed=lambda: told.append(1), record=lambda *a: events.append(a))
+        updates.automatic(svc)
+        self.assertEqual(asked, [])
+        svc.status = 'running'
+        updates.automatic(svc)
+        updates.automatic(svc)
+        self.assertEqual((asked, told, events), (['https://a.example.com/sub'], [1], [('autoNodes',)]))
+        self.assertEqual(s.read().node['port'], 8443)
+        # A node that Xray refuses does not replace one that works.
+        state = s.read()
+        moved, _ = state.store_group(state.groups[0], REALITY.replace(':443', ':9443'), updates.core.accepts)
+        self.assertEqual((moved, state.node['port'], state.groups[0]['nodes'][0]['port']), (False, 8443, 9443))
+        os.unlink(s.path)
+
+    def test_versions(self):
+        self.assertTrue(updates.newer('0.10.0', '0.9.9') and updates.newer('26.12.22', '26.11.9') and updates.newer('1.0.0', ''))
+        self.assertFalse(updates.newer('0.1.0', '0.1.0') or updates.newer('nightly', '0.1.0') or updates.newer('0.1', '0.0.9'))
+
+    def test_advertisement(self):
+        frame = ra.packet('aa:bb:cc:dd:ee:01', '02:00:00:00:00:05', 'fe80::5', 900, '2001:db8::5')
+        self.assertEqual((frame[:6].hex(), frame[12:14].hex(), frame[21], len(frame)), ('aabbccddee01', '86dd', 255, 14 + 40 + 16 + 8 + 24))
+        body = frame[54:]
+        self.assertEqual((body[0], body[5] & 0x18, int.from_bytes(body[6:8], 'big')), (134, 8, 900))
+        pseudo = frame[22:54] + len(body).to_bytes(4, 'big') + bytes([0, 0, 0, 58])
+        self.assertEqual(ra.checksum(pseudo + body), 0)
+        # Taken back together with the resolver.
+        body = ra.packet('aa:bb:cc:dd:ee:01', '02:00:00:00:00:05', 'fe80::5', 0, '2001:db8::5')[54:]
+        self.assertEqual((body[6:8], body[24], body[28:32]), (b'\0\0', 25, b'\0\0\0\0'))
+
+    def test_dns_replies(self):
+        from qpi import fetch
+        head = b'\x51\x50\x81\x80\0\1\0\3\0\0\0\0' + fetch.QUERY[12:]
+        record = lambda kind, data: b'\xc0\x0c' + bytes([0, kind, 0, 1, 0, 0, 0, 9]) + len(data).to_bytes(2, 'big') + data
+        reply = head + record(5, b'\1x\xc0\x0c') + record(1, bytes([1, 2, 3, 4])) + record(28, bytes(15) + b'\1')
+        self.assertEqual((fetch.addresses(reply), fetch.addresses(reply, 28)), (['1.2.3.4'], ['::1']))
+        for i in range(len(reply)):
+            fetch.addresses(reply[:i])
+
+    def test_password(self):
+        a = web.Auth()
+        a.set('correct horse')
+        a.verify('correct horse', '1')
+        token = a.session()
+        self.assertTrue(a.valid(token) and web.Auth().valid(token))
+        self.assertFalse(a.valid('') or a.valid(token[:-1] + 'x') or a.valid('1.' + a.sign('1')) or a.valid('٣.x'))
+        a.set('another one')
+        self.assertFalse(a.valid(token))
+        for want in ['wrongPassword'] * 5 + ['tooMany']:
+            with self.assertRaises(Failure) as e:
+                a.verify('x', '2')
+            self.assertEqual(e.exception.key, want)
+
+    def test_pages(self):
+        pages = web.make_pages()
+        self.assertEqual(set(pages), {'/', '/app.js', '/style.css', '/icon.svg'})
+        self.assertNotIn(b'__LABELS__', pages['/app.js'][0])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>QPi</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<form id="login" hidden>
+ <img src="/icon.svg" alt="" width="52" height="52">
+ <h1>QPi</h1>
+ <input type="text" name="username" autocomplete="username" value="admin" hidden>
+ <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password" required></label>
+ <p id="loginError" class="warn" role="alert" hidden></p>
+ <button class="primary" data-t="login"></button>
+ <p data-t="forgot"></p>
+</form>
+<main class="app" id="app" hidden>
+ <header><h1>QPi</h1><span id="version"></span><button id="logout" data-t="logout"></button></header>
+ <aside id="upgradeInfo" role="status" hidden></aside>
+ <div class="panel">
+  <nav aria-label="QPi">
+   <button data-tab="general" data-t="general"></button><button data-tab="nodes" data-t="node"></button><button data-tab="network" data-t="network"></button><button data-tab="devices" data-t="devices"></button><button data-tab="system" data-t="system"></button>
+  </nav>
+  <div class="content">
+   <div id="nodeNotice" role="status" aria-atomic="true" hidden><span id="nodePhase"></span><strong id="nodeTarget" dir="auto"></strong></div>
+   <aside id="message" role="status" hidden></aside>
+
+   <section id="general">
+    <div class="overview">
+     <div class="headline"><strong id="status" role="status"></strong><button id="test" data-t="test"></button></div>
+     <div id="statusDetail" class="result warn" hidden></div>
+     <div id="statusInfo">
+      <div class="stat"><span id="nodeLabel"></span><b id="active"></b></div>
+      <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
+      <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
+      <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
+      <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
+      <div class="stat"><span data-t="devices"></span><button id="deviceCount"></button></div>
+     </div>
+     <div id="standbyNote" class="result warn" hidden></div>
+     <div id="ms" class="result" role="status" hidden></div>
+    </div>
+    <label class="row"><span data-t="enable"></span><input type="checkbox" role="switch" id="enabled"></label>
+    <div class="row"><label for="mode" data-t="route"></label><select id="mode"><option value="split" data-t="split"></option><option value="global" data-t="global"></option><option value="custom" data-t="custom"></option></select></div>
+    <p id="hint"></p>
+    <details id="custom" hidden>
+     <summary data-t="exceptions" id="exceptions"></summary>
+     <label class="row"><span data-t="myDirect"></span><textarea id="direct" rows="3" maxlength="16384" spellcheck="false" autocapitalize="none"></textarea></label>
+     <label class="row"><span data-t="myProxy"></span><textarea id="proxy" rows="3" maxlength="16384" spellcheck="false" autocapitalize="none"></textarea></label>
+     <p data-t="listHint"></p>
+     <label class="row" id="fallbackRow"><span data-t="fallback"></span><select id="fallback"><option value="proxy" data-t="proxy"></option><option value="direct" data-t="direct"></option></select></label>
+    </details>
+    <div class="row" id="nodeRow" hidden><span data-t="node"></span><div class="inline"><span id="nodeName"></span><button id="change" data-t="change"></button></div></div>
+    <div class="links" id="addLinks"><button id="goAdd" data-t="new"></button><button id="goImport" data-t="addGroup"></button></div>
+    <label class="row"><span data-t="failover"></span><input type="checkbox" role="switch" id="failover"></label>
+    <p id="failoverHint" data-t="failoverHint" hidden></p>
+    <label class="row"><span data-t="boot"></span><input type="checkbox" role="switch" id="boot"></label>
+   </section>
+
+   <section id="nodes" hidden>
+    <div id="library">
+     <div id="list" hidden>
+      <div class="tools"><input id="find" type="search" autocomplete="off" spellcheck="false"><button id="testAll"></button></div>
+      <div id="rows"></div>
+      <p id="empty" data-t="noMatch" hidden></p>
+      <div class="links"><button id="listAdd" data-t="new"></button></div>
+      <h2 data-t="manage"></h2>
+     </div>
+     <div class="row"><label for="group" data-t="group"></label><div class="inline"><select id="group"></select><button id="addGroup" data-t="addGroup"></button></div></div>
+     <div id="groupEditor">
+      <div class="headline"><h2 id="groupTitle"></h2><button id="cancelGroup" data-t="back"></button></div>
+      <p id="subRow"><span id="subSummary"></span> <button id="quick" data-t="quick"></button></p>
+      <div class="row" id="nameRow"><label for="groupName" data-t="groupName"></label><div class="inline"><input id="groupName" autocomplete="off" maxlength="64"><button id="rename" data-t="rename"></button></div></div>
+      <label class="row sourceRow"><span id="sourceLabel"></span><textarea id="source" rows="2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="1000000"></textarea></label>
+      <p id="sourceHint"></p>
+      <footer><button class="danger" id="deleteGroup" data-t="deleteGroup"></button><button class="primary" id="import" data-t="import"></button><button class="primary" id="refresh" data-t="refresh"></button></footer>
+     </div>
+    </div>
+    <div id="editor" hidden>
+     <div class="links"><button id="back" data-t="back"></button><span id="origin"></span></div>
+     <div id="insecure" class="result warn" hidden><span id="insecureText"></span> <button id="trust" data-t="trust"></button></div>
+     <label class="row"><span data-t="protocol"></span><select id="nodeType"></select></label>
+     <div id="attrs"></div>
+     <p id="copyHint" data-t="copyHint"></p>
+     <footer><button id="delete" class="danger" data-t="delete"></button><button class="primary" id="saveNode"></button></footer>
+    </div>
+   </section>
+
+   <section id="network" hidden>
+    <label class="row"><span data-t="ipv6"></span><select id="ipv6"><option value="proxy" data-t="ipv6Proxy"></option><option value="block" data-t="ipv6Block"></option><option value="direct" data-t="ipv6Direct"></option></select></label>
+    <p id="ipv6Hint"></p>
+    <label class="row"><span data-t="udp"></span><input type="checkbox" role="switch" id="udp"></label>
+    <p id="udpHint" data-t="udpHint"></p>
+    <label class="row"><span data-t="quic"></span><input type="checkbox" role="switch" id="quic"></label>
+    <p id="quicHint" data-t="quicHint"></p>
+    <h2>DNS</h2>
+    <label class="row" id="localRow"><span data-t="local"></span><input id="local" inputmode="decimal" autocomplete="off"></label>
+    <label class="row"><span data-t="remote"></span><input id="remote" inputmode="decimal" autocomplete="off"></label>
+    <label class="row" id="dnsTCPRow"><span data-t="dnsTCP"></span><input type="checkbox" role="switch" id="dnsTCP"></label>
+    <p id="dnsTCPHint" data-t="dnsTCPHint"></p>
+    <label class="row"><span data-t="resniff"></span><input type="checkbox" role="switch" id="resniff"></label>
+    <p data-t="resniffHint"></p>
+    <label class="row" id="keepDNSRow"><span data-t="keepDNS"></span><input type="checkbox" role="switch" id="keepDNS"></label>
+    <p id="keepDNSHint"></p>
+    <h2 data-t="geo"></h2>
+    <div class="row"><span data-t="ruleOrigin"></span><span id="geoState"></span></div>
+    <p data-t="geoHint"></p>
+    <div class="row"><span>Geosite</span><code id="siteVer"></code></div>
+    <div class="row"><span>GeoIP</span><code id="ipVer"></code></div>
+    <div class="row"><span data-t="updated"></span><span id="geoTime"></span></div>
+    <div class="links"><button id="reset" data-t="reset"></button><button id="update" data-t="update"></button></div>
+    <details id="ownRules">
+     <summary data-t="ownRules"></summary>
+     <label class="row"><span>Geosite</span><input id="geositeURL" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="https://…/geosite.dat"></label>
+     <label class="row"><span>GeoIP</span><input id="geoipURL" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="https://…/geoip.dat"></label>
+     <p data-t="ownRulesHint"></p>
+    </details>
+    <h2 data-t="updates"></h2>
+    <label class="row"><span data-t="fetchBy"></span><select id="fetch"><option value="auto" data-t="fetchAuto"></option><option value="proxy" data-t="fetchProxy"></option><option value="direct" data-t="fetchDirect"></option></select></label>
+    <p data-t="fetchHint"></p>
+    <label class="row"><span data-t="nodesEvery"></span><select id="nodesEvery"></select></label>
+    <label class="row"><span data-t="geoEvery"></span><select id="geoEvery"></select></label>
+    <label class="row" id="hourRow"><span data-t="hour"></span><select id="hour"></select></label>
+    <p id="autoHint" data-t="autoHint"></p>
+   </section>
+
+   <section id="devices" hidden>
+    <h2 data-t="setup"></h2>
+    <p data-t="setupHint"></p>
+    <div class="row"><span data-t="ownIP"></span><span id="exampleIP"></span></div>
+    <div class="row"><span data-t="mask"></span><code id="mask"></code></div>
+    <div class="row"><span data-t="gateway"></span><code id="gatewayIP"></code></div>
+    <div class="row"><span>DNS</span><code id="dnsIP"></code></div>
+    <p id="setup6"></p>
+    <h2 data-t="using"></h2>
+    <div id="deviceRows"></div>
+    <p id="deviceHint" data-t="deviceHint"></p>
+   </section>
+
+   <section id="system" hidden>
+    <div class="row"><span>QPi</span><div class="inline"><span id="appVersion"></span><button id="upgradeApp" data-t="upgradeNow" hidden></button></div></div>
+    <div class="row"><span>Xray-core</span><div class="inline"><span id="coreVersion"></span><button id="upgradeCore" data-t="upgradeNow" hidden></button></div></div>
+    <div class="links"><button id="checkUpgrade" data-t="checkUpgrade"></button></div>
+    <h2 data-t="diagnostics"></h2>
+    <div class="row"><span>DNS · www.google.com</span><button id="dnsCheck" data-t="dnsCheck"></button></div>
+    <div id="dnsMs" class="result" role="status" hidden></div>
+    <div class="row"><span data-t="log"></span><div class="inline"><button id="report" data-t="report"></button><button id="download" data-t="download"></button></div></div>
+    <p data-t="safeLog"></p>
+    <pre id="output" hidden></pre>
+    <h2 data-t="changePassword"></h2>
+    <form id="passwordForm">
+     <input type="text" name="username" autocomplete="username" value="admin" hidden>
+     <label class="row"><span data-t="oldPassword"></span><input id="oldPassword" type="password" autocomplete="current-password" required></label>
+     <label class="row"><span data-t="newPassword"></span><input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+     <footer><button class="primary" data-t="savePassword"></button></footer>
+    </form>
+   </section>
+
+   <div id="actions">
+    <footer><button class="primary" id="apply" data-t="apply"></button></footer>
+    <div id="feedback" role="status" aria-live="polite" hidden></div>
+   </div>
+  </div>
+ </div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

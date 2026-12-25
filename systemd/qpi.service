@@ -1,0 +1,26 @@
+[Unit]
+Description=QPi gateway
+Documentation=https://github.com/PVQQ/QPi
+Wants=network-online.target
+After=network-online.target nftables.service docker.service ufw.service
+
+[Service]
+ExecStart=/usr/bin/python3 -B -m qpi serve
+ExecStopPost=/usr/bin/python3 -B -m qpi cleanup
+WorkingDirectory=/opt/qpi
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+# QPi stops Xray by itself, after the rules.
+KillMode=mixed
+RuntimeDirectory=qpi
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=qpi
+ProtectHome=yes
+LimitNOFILE=65536
+# Threads would otherwise each keep their own share of freed memory.
+Environment=MALLOC_ARENA_MAX=1
+
+[Install]
+WantedBy=multi-user.target
