@@ -158,7 +158,7 @@ def automatic(svc):
             files = fetch_rules(svc.route(state, 180), s)
             with svc.store.lock:
                 fresh = svc.store.read()
-                if fresh.trial or any(fresh.settings[k] != s[k] for k in ('geositeURL', 'geoipURL')):
+                if fresh.trial or fresh.geo != state.geo or any(fresh.settings[k] != s[k] for k in ('geositeURL', 'geoipURL')):
                     return
                 try:
                     new = store_rules(fresh, files)

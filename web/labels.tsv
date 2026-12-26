@@ -414,7 +414,7 @@ dnsNotSeen	The router advertisements received during this check listed no other 
 dnsOther	Router advertisements listed %s other DNS addresses (RDNSS). Look for them in each device’s DNS settings. Queries may bypass the Pi.	路由通告中有 %s 个其他 DNS 地址（RDNSS）。请核对设备的 DNS 列表，查询可能绕过本机。	路由通告中有 %s 個其他 DNS 位址（RDNSS）。請核對裝置的 DNS 清單，查詢可能繞過本機。
 dnsScope	The Pi samples its LAN for two seconds. It cannot tell which DNS a device uses, including DHCPv6, manual or encrypted DNS.	本机仅监听局域网通告约两秒，无法确认设备实际使用的 DNS，包括 DHCPv6 下发、手动设置或加密的 DNS。	本機僅監聽區域網路通告約兩秒，無法確認裝置實際使用的 DNS，包括 DHCPv6 下發、手動設定或加密的 DNS。
 ipv6Changed	The network or settings changed during the check. Try again.	检查期间网络或设置已改变，请重新检查。	檢查期間網路或設定已變更，請重新檢查。
-languageAuto	Browser language	浏览器语言	瀏覽器語言
+languageAuto	Auto (browser)	浏览器语言	瀏覽器語言
 themeAuto	System theme	跟随系统	跟隨系統
 themeLight	Light	浅色	淺色
 themeDark	Dark	深色	深色

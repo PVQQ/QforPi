@@ -235,3 +235,22 @@ class NetworkChanges(unittest.TestCase):
             updates.automatic(self.svc)
             self.assertEqual(download.call_count, 1)
             save.assert_not_called()
+
+    def test_builtin_geo_reset_wins_over_download(self):
+        from qforpi import updates
+        for manual in (True, False):
+            state = self.store.read()
+            state.geo = 'a'
+            self.store.save(state)
+            def reset(*_):
+                self.ask('resetGeo', revision=state.revision())
+                return {}
+            with patch.object(updates, 'tried', {}), patch.object(updates, 'due', return_value=True), \
+                    patch.object(updates, 'fetch_rules', side_effect=reset), patch.object(updates, 'store_rules') as install:
+                if manual:
+                    with self.assertRaisesRegex(self.error, 'conflict'):
+                        self.ask('geo', options={}, revision=state.revision())
+                else:
+                    updates.automatic(self.svc)
+                install.assert_not_called()
+                self.assertFalse(self.store.read().geo)

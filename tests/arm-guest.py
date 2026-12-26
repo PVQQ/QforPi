@@ -2,7 +2,7 @@
 import os
 import sys
 
-from qforpi import RULES, config, core, health, nodes
+from qforpi import RULES, config, core, health, nodes, preview, store, web
 
 
 def main(ram, page, width):
@@ -12,6 +12,12 @@ def main(ram, page, width):
     assert core.probe_width() == width
     budget = core.thrift().get('GOMEMLIMIT')
     assert bool(budget) == (ram == 512)
+    # Keep the dashboard resident during the probe just as the installed
+    # service does. A large rule file should never have to fit in Python lists.
+    pages = web.make_pages()
+    assert 0 < sum(len(page[0]) for page in pages.values()) < 300 * 1024
+    estimate = preview.predict(store.State(), preview.target('8.8.8.8'))
+    assert estimate['route'] == 'proxy', estimate
     error = core.test(config.build_rules_test({'proxy': '', 'direct': ''}), RULES)
     assert not error, error
     items = [nodes.parse('trojan://test@example.com:443')] * width

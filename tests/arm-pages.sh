@@ -12,7 +12,7 @@ chmod 755 .
 install -d -o _apt packages
 mkdir -p root/{bin,dev,etc,proc,sys,tmp,run/qforpi}
 cp -L /usr/bin/{python3,setpriv} /bin/busybox /t/xray root/bin
-cp -r /src/{VERSION,qforpi} /t/rules root/
+cp -r /src/{VERSION,qforpi,web} /t/rules root/
 cp /src/tests/arm-guest.py root/
 stdlib=$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
 cp -a --parents "$stdlib" root/
