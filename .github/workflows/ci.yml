@@ -30,14 +30,17 @@ jobs:
       - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh systemd/cleanup.sh
 
   network:
-    name: Network tests (${{ matrix.system }})
-    runs-on: ubuntu-latest
+    name: Network tests (${{ matrix.system }}, ${{ matrix.runner || 'ubuntu-latest' }})
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
           - system: debian:13
+            tests: ''
+          - system: debian:13
+            runner: ubuntu-24.04-arm
             tests: ''
           # The nftables, iproute2 and Python of the oldest systems
           - system: debian:12
@@ -52,12 +55,25 @@ jobs:
           persist-credentials: false
       - name: Download Xray and the rules
         run: |
-          sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          case "$(uname -m)" in
+            aarch64) asset=arm64-v8a ;;
+            x86_64) asset=64 ;;
+            *) exit 1 ;;
+          esac
+          if [ "$RUNNER_ARCH" = ARM64 ]; then test "$asset" = arm64-v8a; fi
+          sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables || {
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables
+          }
           mkdir -p /tmp/t/rules && cd /tmp/t
           tag=$(sed -n 's/^XRAY_TESTED=//p' "$GITHUB_WORKSPACE/install.sh")
-          curl -fsSL -O "https://github.com/XTLS/Xray-core/releases/download/v$tag/Xray-linux-64.zip"
-          curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v$tag/Xray-linux-64.zip.dgst" | sed -n 's/^SHA2-256= *//p' | sed 's/$/  Xray-linux-64.zip/' | sha256sum -c
-          unzip -q Xray-linux-64.zip xray
+          file=Xray-linux-$asset.zip
+          url="https://github.com/XTLS/Xray-core/releases/download/v$tag/$file"
+          curl --retry 3 -fsSL -o "$file" "$url"
+          digest=$(curl --retry 3 -fsSL "$url.dgst" | sed -n 's/^SHA2-256= *//p')
+          echo "$digest  $file" | sha256sum -c
+          unzip -q "$file" xray
           rules=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
           curl -fsSL -o rules/geoip.dat $rules/geoip-lite.dat
           curl -fsSL -o rules/geosite.dat $rules/geosite.dat
