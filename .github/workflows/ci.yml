@@ -32,9 +32,10 @@ jobs:
       - run: python -W error -m compileall -q qforpi tests
       - run: python -m unittest discover -s tests
       - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh systemd/cleanup.sh tests/arm-pages.sh
+      - run: node tests/panel.js
 
   network:
-    name: ${{ matrix.task || 'Network tests' }} (${{ matrix.system }}, ${{ matrix.runner || 'ubuntu-latest' }})
+    name: ${{ matrix.task || matrix.suite || 'Network tests' }} (${{ matrix.system }}, ${{ matrix.runner || 'ubuntu-latest' }})
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 40
     strategy:
@@ -49,6 +50,10 @@ jobs:
           - system: debian:13
             runner: ubuntu-24.04-arm
             task: ARM64 page sizes
+          - system: debian:13
+            runner: ubuntu-24.04-arm
+            suite: Dual stack and repeated transfers
+            tests: dualstack
           # The nftables, iproute2 and Python of the oldest systems
           - system: debian:12
             tests: split robust strict stop crowd surroundings panel devices dhcp ipv6
@@ -108,5 +113,44 @@ jobs:
             useradd --system qforpi
             python3 --version; nft --version; ip -V
             python3 -B -m unittest discover -s tests
+            if [ "$TESTS" = dualstack ]; then
+              test -d /proc/sys/net/ipv6
+              python3 -B tests/soak.py /t/xray /t/rules --minutes 0.25 --interval 5
+            fi
             python3 -B tests/network.py /t/xray /t/rules $TESTS' | tee /tmp/network.log
           grep '^Benchmark ' /tmp/network.log >> "$GITHUB_STEP_SUMMARY" || true
+
+  release:
+    name: Publish a version with release notes
+    needs: [check, network]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Publish only the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet HEAD^ HEAD -- VERSION; then exit 0; fi
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          notes="docs/releases/$tag.md"
+          if [ ! -s "$notes" ]; then exit 0; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "QforPi $tag" --notes-file "$notes" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --json url,isDraft,isPrerelease,tagName

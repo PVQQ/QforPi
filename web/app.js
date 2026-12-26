@@ -129,7 +129,7 @@ function closeEditor() {
 
 // --------------------------------------------------------------------- the page
 
-const fields = ['selected', 'mode', 'local', 'remote', 'direct', 'proxy', 'fallback', 'ipv6', 'udp', 'dnsTCP', 'resniff', 'keepDNS', 'quic',
+const fields = ['selected', 'mode', 'local', 'remote', 'proxyAAAA', 'direct', 'proxy', 'fallback', 'ipv6', 'udp', 'dnsTCP', 'resniff', 'keepDNS', 'quic',
   'failover', 'strict', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL'];
 const inputs = fields.slice(1);
 let state = null, busy = false, tab = 'general', timer, attempts = 0;
@@ -229,11 +229,15 @@ function lock(value) {
   show('hourRow', timed); show('autoHint', timed);
   text('hint', t(el('mode').value + 'Hint'));
   text('ipv6Hint', t({ block: 'ipv6BlockHint', proxy: 'ipv6ProxyHint', direct: 'ipv6DirectHint' }[el('ipv6').value]));
+  show('dnsFallback', el('local').value.includes(':'));
+  const policy = el('proxyAAAA').value;
+  text('aaaaHint', t(el('ipv6').value !== 'proxy' ? 'aaaaDisabled'
+    : { auto: 'aaaaAutoHint', ipv4: 'aaaaIPv4Hint', dual: 'aaaaDualHint' }[policy]));
   if (testing) el('testAll').disabled = false;
 }
 
 function switchTo(name) {
-  tab = name; checked = new Map(); message(); clearSource(); closeEditor();
+  tab = name; clearCheck(); message(); clearSource(); closeEditor();
   adding = false;
   all('nav button', n => n.setAttribute('aria-pressed', String(n.dataset.tab === tab)));
   all('section', n => { n.hidden = n.id !== tab; });
@@ -357,6 +361,16 @@ async function testAll() {
   rows();
 }
 
+function lan6Status() {
+  if (state.status !== 'running') return t(state.blocked ? 'ipv6Held' : 'inactive');
+  if (state.options.ipv6 === 'direct') return t('ipv6Direct');
+  return t({ node: 'ipv6Node', block: 'ipv6Blocking', proxy: 'ipv6Routing' }[state.ipv6] || 'ipv6None');
+}
+function aaaaStatus() {
+  if (state.status !== 'running') return t('inactive');
+  if (state.dns === 'off') return t('aaaaUnused');
+  return t(state.dual == null ? 'unknown' : state.dual ? 'aaaaDual' : 'aaaaIPv4');
+}
 function overview() {
   const o = state.options, running = state.status === 'running';
   const g = groups().find(g => g.id === groupOf(o.selected));
@@ -373,16 +387,16 @@ function overview() {
   const pick = nodeOf(o.selected);
   show('nodeRow', !!pick); show('addLinks', !pick);
   text('nodeName', pick ? pick.name : '');
-  text('routeStatus', t(o.mode) + (o.mode === 'custom' ? ' · ' + t('fallback') + ' → ' + t(o.fallback) : ''));
+  show('activeRules', running);
+  text('routeStatus', running ? t(o.mode) + (o.mode === 'custom' ? ' · ' + t('fallback') + ' → ' + t(o.fallback) : '') : '');
   const dns = [], proxied = o.mode !== 'custom' || o.proxy.trim() || o.fallback === 'proxy';
   if (o.mode === 'split' || (o.mode === 'custom' && (o.direct.trim() || o.fallback === 'direct'))) dns.push(t('direct') + ' ' + o.local);
   if (proxied) dns.push(t('proxy') + ' ' + o.remote);
-  text('dnsStatus', dns.join(' · '));
+  text('dnsStatus', running ? dns.join(' · ') : '');
+  text('aaaaStatus', aaaaStatus());
   const quic = o.quic && (o.udp || !proxied) ? 'allowed' : o.mode === 'split' ? 'proxyBlocked' : 'blocked';
-  text('udpStatus', t(o.udp ? 'taken' : 'direct') + ' / ' + t(quic));
-  // What happens can fall short of the setting. The network or the node decide.
-  text('ipv6Status', t(state.net && !state.net.ipv6 ? 'ipv6None' : o.ipv6 === 'direct' ? 'ipv6Direct'
-    : { node: 'ipv6Node', block: 'blocked', proxy: 'taken' }[running ? state.ipv6 : o.ipv6] || 'ipv6None'));
+  text('udpStatus', running ? t(o.udp ? 'taken' : 'direct') + ' / ' + t(quic) : '');
+  text('ipv6Status', lan6Status());
   text('deviceCount', t('deviceCount').replace('%s', state.devices.filter(d => d.online).length));
   el('enabled').checked = on() || state.enabled;
 }
@@ -394,7 +408,31 @@ const size = n => {
 const both = (pair, per = '') => '↓ ' + size(pair[0]) + per + ' ↑ ' + size(pair[1]) + per;
 // Rows stay in place, so that a list that is open does not close with every look.
 const deviceRows = new Map();
-let checked = new Map();    // what the last IPv6 check has found
+let checked = null, checkTimer;
+function clearCheck() {
+  clearTimeout(checkTimer);
+  checked = null;
+  notify('ipv6Result');
+}
+
+// Recent IPv6 traffic may change while the result of the last check is still useful.
+function checkContext() {
+  const clients = state.devices.filter(d => d.online).map(d => [d.mac, d.ip, d.mode, !!d.ipv6, d.ipv6 === 'failed']);
+  return JSON.stringify([state.net, state.status, state.ipv6, state.node6, state.dual, state.options, state.standby, clients]);
+}
+function showCheck(r) {
+  checked = { devices: r.devices, context: checkContext(), until: Date.now() + 60000 };
+  checkTimer = setTimeout(() => { clearCheck(); if (state) deviceList(); }, 60000);
+  const paths = Object.values(r.devices), around = paths.includes('around');
+  const details = [
+    t(paths.length ? 'ipv6Checked' : 'ipv6Nobody'),
+    around ? t('ipv6Around') : '',
+    t(r.rival == null ? 'ipv6RouteUnknown' : r.rival ? 'ipv6Rival' : 'ipv6NoRival'),
+    t(r.rdnss == null ? 'dnsUnknown' : r.rdnss ? 'dnsOther' : 'dnsNotSeen').replace('%s', r.rdnss),
+    t('dnsScope'),
+  ];
+  notify('ipv6Result', details.filter(Boolean).join('\n'), around || r.rival || r.rdnss ? 'warn' : '');
+}
 function deviceRow(mac) {
   const row = make('div'), parts = { row };
   row.className = 'device';
@@ -406,6 +444,7 @@ function deviceRow(mac) {
   for (const [value, key] of [['', 'deviceRules'], ['proxy', 'deviceProxy'], ['direct', 'deviceDirect']]) parts.mode.add(new Option(t(key), value));
   parts.where = make('small', undefined, row);
   parts.six = make('small', undefined, row);
+  parts.check = make('small', undefined, row);
   const use = make('small', undefined, row);
   for (const k of ['now', 'today', 'days']) parts[k] = make('span', undefined, use);
   parts.mode.onchange = () => run('device', { mac, mode: parts.mode.value });
@@ -425,10 +464,13 @@ function deviceList() {
     if (box.children[i] !== p.row) box.insertBefore(p.row, box.children[i] || null);
     p.name.textContent = d.name || d.host || d.ip || d.mac;
     p.where.textContent = [d.online ? '' : t('deviceAway'), d.ip, d.mac].filter(Boolean).join(' · ');
-    // What the check has found holds until something new is known.
-    const [found, then] = checked.get(d.mac) || [], six = found && then === d.ipv6 ? found : d.ipv6;
-    p.six.textContent = d.ipv6 ? t('v6_' + six) : ''; p.six.hidden = !d.ipv6;
-    p.six.className = ['failed', 'around'].includes(six) ? 'danger' : '';
+    // Arrival at the Pi does not mean a packet was allowed through or proxied.
+    const six = d.online && state.status === 'running' && state.ipv6 && (d.mode === 'direct' ? 'exempt' : d.ipv6);
+    p.six.textContent = six ? t('v6_' + six) : ''; p.six.hidden = !six;
+    p.six.className = six === 'failed' ? 'danger' : '';
+    const path = ['taken', 'told'].includes(six) && checked?.devices[d.mac];
+    p.check.textContent = path ? t('check_' + path) : ''; p.check.hidden = !path;
+    p.check.className = path === 'around' ? 'danger' : '';
     p.now.textContent = d.online ? both(d.rate, '/s') : ''; p.now.hidden = !d.online;
     p.today.textContent = t('deviceToday') + ' ' + both(d.today);
     p.days.textContent = t('deviceDays') + ' ' + both(d.days);
@@ -454,10 +496,17 @@ function devices() {
   text('exampleIP', net ? t('exampleIP').replace('%s', net.addr.split('.').slice(0, 3).join('.')) : '—');
   text('mask', mask + (net ? ' (/' + net.prefix + ')' : ''));
   text('gatewayIP', net ? net.addr : '—'); text('dnsIP', net ? net.addr : '—');
-  text('setup6', t(net && net.ipv6 ? 'setup6' : 'setupNo6'));
+  if (checked && (checked.until <= Date.now() || checked.context !== checkContext())) clearCheck();
+  const running = state.status === 'running';
+  text('lan6Status', lan6Status());
+  show('node6Row', running && state.node6 != null);
+  text('node6Status', t(state.node6 ? 'probePassed' : 'probeFailed'));
+  show('dualRow', running); text('dualStatus', aaaaStatus());
+  text('setup6', t(!running ? state.blocked ? 'setupHeld' : 'setupOff'
+    : state.options.ipv6 === 'direct' ? 'ipv6DirectHint' : !state.ipv6 ? 'setupNo6'
+      : state.ipv6 === 'block' ? 'ipv6BlockHint' : 'setup6'));
   text('setupHint', t(state.dhcp.on ? 'setupAuto' : 'setupHint')); show('manual', !state.dhcp.on);
   text('deviceHint', t(state.devices.length ? 'deviceHint' : 'deviceNone'));
-  show('ipv6Row', state.devices.some(d => d.ipv6));
   deviceList();
 }
 function health(h) {
@@ -661,6 +710,7 @@ el('passwordForm').onsubmit = async e => {
   el('message').scrollIntoView({ block: 'nearest' });
 };
 function locked() {
+  clearCheck();
   clearTimeout(timer);
   state = null; busy = false;
   show('app', false); show('login', true);
@@ -743,18 +793,16 @@ el('download').onclick = () => run('report', { download: true });
 el('clearErrors').onclick = async () => { try { health(await call('clearErrors')); } catch (e) { /* the next look shows them again */ } };
 el('ipv6Check').onclick = async () => {
   if (busy) return;
-  clearTimeout(timer); lock(true); message(t('ipv6Checking'));
+  clearTimeout(timer); lock(true); message(); clearCheck(); deviceList();
+  notify('ipv6Result', t('ipv6Checking'));
   try {
-    const r = await call('ipv6Check');
-    if (tab !== 'devices') message();
-    else if (r.error) message(complaint(r.error), true);
-    else {
-      const found = Object.entries(r.devices), around = found.some(pair => pair[1] === 'around');
-      checked = new Map(found.map(([mac, way]) => [mac, [way, state.devices.find(d => d.mac === mac)?.ipv6]]));
-      message([t(around ? 'ipv6Around' : found.length ? 'ipv6Checked' : 'ipv6Nobody'), r.rival ? t('ipv6Rival') : ''].filter(Boolean).join('\n'), around || r.rival);
-      deviceList();
+    const r = await call('ipv6Check', { diagnose: true });
+    if (tab === 'devices' && state) {
+      if (r.error) notify('ipv6Result', complaint(r.error), 'warn');
+      else { showCheck(r); deviceList(); }
     }
-  } catch (e) { if (e.message === 'login') return; message(t('service'), true); }
+  } catch (e) { if (e.message === 'login') return; notify('ipv6Result', t('service'), 'warn'); }
+  if (!state) return;
   lock(false); schedule();
 };
 

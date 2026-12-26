@@ -66,10 +66,10 @@ inUse	This node is in use. Switch to another one or turn QforPi off before delet
 invalidGroup	This group has changed. Reload the page.	分组已变更，请刷新页面。	群組已變更，請重新整理頁面。
 invalidName	Enter a group name of 1–64 characters.	请输入 1 至 64 个字符的分组名称。	請輸入 1 至 64 個字元的群組名稱。
 ipv6	IPv6 from the LAN	局域网 IPv6	區域網路 IPv6
-ipv6Node	Limited, no IPv6 at the node	受限，节点没有 IPv6	受限，節點沒有 IPv6
+ipv6Node	Limited, node IPv6 test failed	受限，节点 IPv6 测试未通过	受限，節點 IPv6 測試未通過
 listHint	One entry per line: a domain with its subdomains, an IP range such as 203.0.113.0/24 or 2001:db8::/32, a Geosite category such as geosite:netflix or a GeoIP category such as geoip:telegram. Proxy entries take priority. With a domain or geosite entry under Always proxied, Xray forwards mainland traffic instead of the kernel, which takes more CPU, and mainland QUIC is blocked as well.	每行一条，可以填域名（包含子域名）、IP 段（如 203.0.113.0/24 或 2001:db8::/32）、Geosite 分类（如 geosite:netflix）或 GeoIP 分类（如 geoip:telegram）。代理优先于直连。绕过大陆时，「我的代理」里有域名或 geosite 分类的话，大陆流量改由 Xray 转发，占用的 CPU 会多一些，大陆 QUIC 也会被禁止。	每行一條，可以填網域（包含子網域）、IP 網段（如 203.0.113.0/24 或 2001:db8::/32）、Geosite 分類（如 geosite:netflix）或 GeoIP 分類（如 geoip:telegram）。代理優先於直連。繞過大陸時，「我的代理」裡有網域或 geosite 分類的話，大陸流量改由 Xray 轉發，耗用的 CPU 會多一些，大陸 QUIC 也會被禁止。
 listSize	Up to 512 entries and 16 KB per list.	每个列表最多 512 条、16 KB。	每個清單最多 512 條、16 KB。
-local	Direct DNS · IPv4	直连 DNS · IPv4	直連 DNS · IPv4
+local	Direct DNS	直连 DNS	直連 DNS
 log	Diagnostic log	诊断日志	診斷日誌
 manage	Subscriptions	管理订阅	管理訂閱
 manual	Manual	手动	手動
@@ -92,7 +92,7 @@ quic	Allow QUIC (UDP 443)	允许 QUIC（UDP 443）	允許 QUIC（UDP 443）
 quick	Refresh	刷新	重新整理
 refresh	Update subscription	更新订阅	更新訂閱
 reloading	Settings saved. Waiting for QforPi to start…	已保存，正在等待 QforPi 启动…	已儲存，正在等候 QforPi 啟動…
-remote	Proxy DNS · IPv4	代理 DNS · IPv4	代理 DNS · IPv4
+remote	Proxy DNS	代理 DNS	代理 DNS
 rename	Rename	重命名	重新命名
 renamed	Group renamed.	分组已重命名。	群組已重新命名。
 replaceGroup	Replace the URL and update this group? Other subscriptions will be kept.	更换此组的订阅地址并更新节点？其他订阅不受影响。	更換此群組的訂閱網址並更新節點？其他訂閱不受影響。
@@ -164,7 +164,7 @@ newPassword	New password	新密码	新密碼
 savePassword	Save password	保存密码	儲存密碼
 passwordSaved	Password changed. Other devices have to sign in again.	密码已修改，其他设备需要重新登录。	密碼已修改，其他裝置需要重新登入。
 devices	Devices	设备	裝置
-deviceCount	%s using this gateway	%s 台正在使用	%s 台正在使用
+deviceCount	%s seen in the last 15 min	近 15 分钟见到 %s 台	近 15 分鐘見到 %s 台
 system	System	系统	系統
 network	Network & rules	网络与规则	網路與規則
 noNode	No node selected	尚未选择节点	尚未選擇節點
@@ -199,10 +199,10 @@ noCert	Could not read the certificate of this server.	读取服务器证书失�
 ipv6Proxy	Route like IPv4	与 IPv4 一样分流	與 IPv4 一樣分流
 ipv6Block	Block	禁止	禁止
 ipv6Direct	Not managed	不接管	不接管
-ipv6None	None in this network	当前网络没有 IPv6	目前網路沒有 IPv6
-ipv6ProxyHint	QforPi also becomes the IPv6 gateway of the devices that use it. Other devices are not affected. Proxied domains still get IPv4 addresses only. QforPi tests whether the server of the node has IPv6.	把网关指向本机的设备，IPv6 也会自动改走本机，其他设备不受影响。走代理的域名仍只返回 IPv4 地址。QforPi 会检测节点服务器有没有 IPv6，没有时只放行直连的大陆 IPv6。	把閘道指向本機的裝置，IPv6 也會自動改走本機，其他裝置不受影響。走代理的網域仍只回傳 IPv4 位址。QforPi 會檢測節點伺服器有沒有 IPv6，沒有時只放行直連的中國大陸 IPv6。
-ipv6BlockHint	Devices that use QforPi switch to IPv4, so nothing goes around the proxy. Sites that only have IPv6 do not open. Other devices are not affected.	使用本机的设备会改用 IPv4，避免绕过代理，只有 IPv6 的网站会打不开。其他设备不受影响。	使用本機的裝置會改用 IPv4，避免繞過代理，只有 IPv6 的網站會打不開。其他裝置不受影響。
-ipv6DirectHint	Devices send IPv6 to the main router. It goes around the proxy, and sites can see your own address.	设备的 IPv6 直接走主路由，会绕过代理，网站能看到你自己的地址。	裝置的 IPv6 直接走主路由，會繞過代理，網站能看到你自己的位址。
+ipv6None	No usable LAN IPv6 detected	本机暂未检测到可用的 IPv6	本機暫未偵測到可用的 IPv6
+ipv6ProxyHint	The Pi offers itself as the IPv6 router to devices using this gateway and tests the node’s IPv6 access. Check each device under Devices. The DNS section controls IPv6 answers for proxied domains.	树莓派向使用本机网关的设备发送 IPv6 路由通告，并测试节点的 IPv6 连通性。可到「设备」页检查实际路径。代理域名是否查询 IPv6 地址可在下方 DNS 中设置。	樹莓派向使用本機閘道的裝置傳送 IPv6 路由通告，並測試節點的 IPv6 連線。可到「裝置」頁檢查實際路徑。代理網域是否查詢 IPv6 位址可在下方 DNS 中設定。
+ipv6BlockHint	The Pi advertises itself as a router and blocks public IPv6 traffic sent through it. IPv6-only sites may fail. A device using a different router can still bypass the Pi.	树莓派发送路由通告，拦截经本机转发的公网 IPv6 流量。只有 IPv6 的网站可能打不开。设备若选择其他路由，仍可能绕过本机。	樹莓派傳送路由通告，攔截經本機轉送的公網 IPv6 流量。只有 IPv6 的網站可能打不開。裝置若選擇其他路由，仍可能繞過本機。
+ipv6DirectHint	QforPi does not advertise itself as an IPv6 router. IPv6 traffic can bypass the proxy and expose the device’s public address.	QforPi 不发送接管 IPv6 的路由通告。IPv6 流量可能绕过代理，网站可能看到设备的公网地址。	QforPi 不傳送接管 IPv6 的路由通告。IPv6 流量可能繞過代理，網站可能看到裝置的公網位址。
 udpHint	With this off, QUIC is blocked so that browsers use proxied TCP, unless all traffic is direct. Other UDP travels directly.	关闭后会拦截 QUIC，让浏览器改用走代理的 TCP，全部直连时除外。其他 UDP 会直连。	關閉後會攔截 QUIC，讓瀏覽器改用走代理的 TCP，全部直連時除外。其他 UDP 會直連。
 quicHint	Best left off. Proxied QUIC is encrypted packet by packet and takes far more CPU than TCP. With it off, browsers use proxied TCP. Direct QUIC to mainland addresses is not affected when bypassing mainland China.	建议关闭。走代理的 QUIC 要逐包重新加密，占用的 CPU 比 TCP 高得多。关闭后浏览器会改用 TCP。绕过大陆时，直连大陆的 QUIC 不受影响。	建議關閉。走代理的 QUIC 要逐包重新加密，耗用的 CPU 比 TCP 高得多。關閉後瀏覽器會改用 TCP。繞過大陸時，直連大陸的 QUIC 不受影響。
 dnsTCPHint	Leave this off normally. QforPi tests UDP DNS at startup. Turn it on if lookups become slow later.	平时不用打开。QforPi 启动时会检测 UDP DNS，如果之后解析变慢再打开。	平時不用開啟。QforPi 啟動時會檢測 UDP DNS，如果之後解析變慢再開啟。
@@ -221,9 +221,9 @@ ownIP	IP address of the device	设备自己的 IP	裝置自己的 IP
 exampleIP	%s.x, one that nobody uses	%s.x，选一个没人用的	%s.x，選一個沒人用的
 mask	Subnet mask	子网掩码	子網路遮罩
 gateway	Gateway / router	网关 / 路由器	閘道 / 路由器
-setup6	Nothing to do for IPv6. QforPi takes over the IPv6 of a device a few seconds after it starts to use this gateway.	IPv6 不用设置。设备开始使用这个网关几秒后，QforPi 会自动接管它的 IPv6。	IPv6 不用設定。裝置開始使用這個閘道幾秒後，QforPi 會自動接管它的 IPv6。
-setupNo6	This network has no IPv6, so there is nothing else to do.	当前网络没有 IPv6，不用做其他设置。	目前網路沒有 IPv6，不用做其他設定。
-deviceHint	Devices that went through this Pi in the last 15 minutes come first. A rule applies to a device whatever its IP address is.	最近 15 分钟用过树莓派的设备排在前面。规则跟着设备走，IP 变了也有效。	最近 15 分鐘用過樹莓派的裝置排在前面。規則跟著裝置走，IP 變了也有效。
+setup6	The Pi sends IPv6 router advertisements to devices using this gateway, except those set to Always direct. Check how each device responds above.	树莓派向使用本机网关的设备发送 IPv6 路由通告，「全部直连」的设备除外。可用上方按钮检查设备的回应。	樹莓派向使用本機閘道的裝置傳送 IPv6 路由通告，「全部直連」的裝置除外。可用上方按鈕檢查裝置的回應。
+setupNo6	The Pi has no usable LAN IPv6 route or address. A device may still get IPv6 from another router.	本机没有可用的 IPv6 路由或地址，设备仍可能通过其他路由使用 IPv6。	本機沒有可用的 IPv6 路由或位址，裝置仍可能透過其他路由使用 IPv6。
+deviceHint	Devices seen using the Pi over IPv4 in the last 15 minutes come first. IPv6 traffic seen here may have been blocked or sent directly.	近 15 分钟有 IPv4 流量经过本机的设备排在前面。本机收到的 IPv6 流量可能被拦截，也可能按规则直连。	近 15 分鐘有 IPv4 流量經過本機的裝置排在前面。本機收到的 IPv6 流量可能被攔截，也可能依規則直連。
 safeLog	The report contains versions, states, recent actions and counters. Addresses, node details and browsing history are excluded.	日志包含版本、运行状态、近期操作和计数，不含地址、节点信息或浏览记录。	日誌包含版本、執行狀態、近期操作和計數，不含位址、節點資訊或瀏覽紀錄。
 upgradeNow	Update	升级	升級
 upgradeFound	A new version is available.	有新版本可以升级。	有新版本可以升級。
@@ -294,7 +294,7 @@ deviceName	Name of this device	给这台设备起个名字	為這台裝置取個
 deviceRules	Follow the rules	按规则	依規則
 deviceProxy	Always proxy	全部走代理	全部走代理
 deviceDirect	Always direct	全部直连	全部直連
-deviceAway	Offline	不在线	離線
+deviceAway	No recent IPv4 traffic	近期未见 IPv4 流量	近期未見 IPv4 流量
 deviceToday	Today	今天	今天
 deviceDays	30 days	30 天	30 天
 deviceNone	No device uses this Pi yet. Set one up as described below.	还没有设备在用。照下面的方法设置一台试试。	還沒有裝置在使用。依下方說明設定一台試試。
@@ -335,16 +335,14 @@ strictBlockHint	Devices go offline instead of connecting directly. Only if QforP
 strictAlwaysHint	Devices go offline instead of connecting directly, however long QforPi itself is down, until the proxy runs again or you turn QforPi off here. If this page does not open, run “sudo qforpi direct” on the Pi. Devices set to Always direct are not affected.	代理运行不了就一直断网，QforPi 自己崩溃多久都一样，直到代理恢复，或者你在这里关掉 QforPi。页面打不开的话，在树莓派上运行 sudo qforpi direct。设为「全部直连」的设备不受影响。	代理無法執行就一直斷網，QforPi 自己當掉多久都一樣，直到代理恢復，或者你在這裡關掉 QforPi。頁面打不開的話，在樹莓派上執行 sudo qforpi direct。設為「全部直連」的裝置不受影響。
 directNow	All traffic goes out directly for now.	现在所有流量都是直连的。	目前所有流量都是直連的。
 blockedNow	Devices are offline, as you have chosen, and nothing goes out directly. They are back once the proxy runs.	已按你的设置断网，没有改成直连。代理恢复之前，设备上不了网。	已依你的設定斷網，沒有改成直連。代理恢復之前，裝置無法上網。
-v6_taken	IPv6 goes through this Pi	IPv6 走树莓派	IPv6 走樹莓派
-v6_told	IPv6: told to use this Pi, no traffic seen yet	IPv6 已通知，还没看到流量	IPv6 已通知，尚未看到流量
-v6_failed	IPv6: could not tell the device, trying again	IPv6 通知没发出去，正在重试	IPv6 通知未送出，正在重試
-v6_around	IPv6 probably goes around this Pi	IPv6 可能没走树莓派	IPv6 可能沒走樹莓派
-v6_unknown	IPv6: cannot be told, the device does not answer	IPv6 看不出来，这台设备不回应测试	IPv6 無法判斷，此裝置不回應測試
-ipv6Check	Check IPv6	检查 IPv6	檢查 IPv6
-ipv6Checking	Asking the devices…	正在检查，几秒钟就好…	正在檢查，幾秒鐘就好…
-ipv6Checked	Done. The result is next to each device.	检查完了，结果写在每台设备下面。	檢查完畢，結果寫在每台裝置下方。
-ipv6Around	The IPv6 of some devices seems to go around this Pi, which means without the proxy. The usual reason is RA Guard on a router or switch. If that cannot be turned off, turn off IPv6 on the main router. On a Windows computer, its firewall can cause this result as well.	有设备的 IPv6 好像绕过了树莓派，没走代理。多半是路由器或交换机开着 RA Guard，关不掉的话，可以在主路由上关闭 IPv6。如果是 Windows 电脑，也可能只是它的防火墙挡住了测试。	有裝置的 IPv6 好像繞過了樹莓派，沒走代理。多半是路由器或交換器開著 RA Guard，無法關閉的話，可以在主路由上關閉 IPv6。如果是 Windows 電腦，也可能只是它的防火牆擋住了測試。
-ipv6Rival	The main router announces its IPv6 with high preference as well, so devices may pick either. Set it to medium if you can.	主路由的 IPv6 通告优先级也是「高」，设备可能选它，不选树莓派。能改的话调成「中」。	主路由的 IPv6 通告優先順序也是「高」，裝置可能選它而不選樹莓派。可以的話請調成「中」。
+v6_taken	IPv6 · Traffic reached this Pi in the last 15 min	IPv6 · 近 15 分钟本机收到过流量	IPv6 · 近 15 分鐘本機收到過流量
+v6_told	IPv6 · Router advertisement sent, no recent traffic observed	IPv6 · 已发送路由通告，近期未见流量	IPv6 · 已傳送路由通告，近期未見流量
+v6_failed	IPv6 · Could not send the router advertisement, retrying	IPv6 · 路由通告发送失败，正在重试	IPv6 · 路由通告傳送失敗，正在重試
+ipv6Check	Check IPv6 and DNS	检查 IPv6 与 DNS	檢查 IPv6 與 DNS
+ipv6Checking	Checking the LAN and device replies…	正在检查局域网通告和设备回应…	正在檢查區域網路通告和裝置回應…
+ipv6Checked	Device results below are for this test only and expire in one minute.	本次探测结果显示在各设备下方，一分钟后清除。	本次探測結果顯示在各裝置下方，一分鐘後清除。
+ipv6Around	Check the device’s default IPv6 router and its firewall. A LAN switch may also filter router advertisements.	请核对设备的 IPv6 默认路由和防火墙设置。交换机也可能过滤了路由通告。	請核對裝置的 IPv6 預設路由和防火牆設定。交換器也可能過濾了路由通告。
+ipv6Rival	The Pi sees a high-preference IPv6 default route. Devices may choose that router.	本机发现高优先级的 IPv6 默认路由，设备可能选择该路由。	本機發現高優先順序的 IPv6 預設路由，裝置可能選擇該路由。
 ipv6Off	The Pi does not manage IPv6 at the moment, so there is nothing to check.	现在没有接管 IPv6，不用检查。	目前沒有接管 IPv6，不用檢查。
 pi	Raspberry Pi	树莓派	樹莓派
 board	Model	型号	型號
@@ -383,4 +381,35 @@ e_page	This page	管理页	管理頁
 e_pi	Raspberry Pi	树莓派	樹莓派
 noAnswer	The direct DNS server does not answer.	直连 DNS 没有回应。	直連 DNS 沒有回應。
 xrayEnded	Xray ended unexpectedly.	Xray 意外退出。	Xray 意外結束。
-ipv6Nobody	There is no device to check at the moment.	现在没有能检查的设备。	目前沒有可檢查的裝置。
+ipv6Nobody	No device was eligible for a path check. LAN results expire in one minute.	暂无可检查 IPv6 路径的设备。以下局域网检查结果一分钟后清除。	暫無可檢查 IPv6 路徑的裝置。以下區域網路檢查結果一分鐘後清除。
+dnsAddressHint	Enter an IPv4 or IPv6 address without brackets or a port. The Pi must be able to reach the direct DNS server and the node must be able to reach the proxy DNS server.	请填 IPv4 或 IPv6 地址，不加方括号和端口。树莓派需要能连到直连 DNS，节点需要能连到代理 DNS。	請填 IPv4 或 IPv6 位址，不加方括號和連接埠。樹莓派需要能連到直連 DNS，節點需要能連到代理 DNS。
+dnsFallback	With an IPv6 direct DNS server, the Pi forwards DNS requests sent to its IPv4 address to the main router over IPv4 when the proxy is off or a device is set to Always direct. A DNS service on this Pi takes precedence in these cases.	直连 DNS 为 IPv6 时，关闭代理或将设备设为「全部直连」后，发到本机 IPv4 地址的 DNS 查询会转给主路由的 IPv4 地址。本机另有 DNS 服务时优先由它回答。	直連 DNS 為 IPv6 時，關閉代理或將裝置設為「全部直連」後，送到本機 IPv4 位址的 DNS 查詢會轉給主路由的 IPv4 位址。本機另有 DNS 服務時優先由它回答。
+proxyAAAA	Proxied domains	代理域名解析	代理網域解析
+aaaaAuto	Automatic	自动	自動
+aaaaIPv4	IPv4 only	仅 IPv4	僅 IPv4
+aaaaDual	IPv4 and IPv6	IPv4 与 IPv6	IPv4 與 IPv6
+aaaaAutoHint	Include IPv6 addresses (AAAA) for proxied domains only when the LAN has IPv6 and the node passes the IPv6 test. Direct domains follow their own rules.	局域网有可用的 IPv6，且节点通过 IPv6 测试时，代理域名才会同时查询 IPv6 地址（AAAA）。直连域名不受此选项影响。	區域網路有可用的 IPv6，且節點通過 IPv6 測試時，代理網域才會同時查詢 IPv6 位址（AAAA）。直連網域不受此選項影響。
+aaaaIPv4Hint	Only request IPv4 addresses for proxied domains, even if the node supports IPv6. Direct domains can still have IPv6 addresses.	代理域名只查询 IPv4 地址，即使节点支持 IPv6 也是如此。直连域名仍可查询 IPv6 地址。	代理網域只查詢 IPv4 位址，即使節點支援 IPv6 也是如此。直連網域仍可查詢 IPv6 位址。
+aaaaDualHint	When routing LAN IPv6, also request IPv6 addresses (AAAA) for proxied domains even if the node fails the IPv6 test. Connections to these addresses may fail.	局域网 IPv6 分流时，代理域名固定查询 IPv4 和 IPv6 地址（AAAA）。节点未通过 IPv6 测试时也会查询，设备可能连不上这些 IPv6 地址。	區域網路 IPv6 分流時，代理網域固定查詢 IPv4 和 IPv6 位址（AAAA）。節點未通過 IPv6 測試時也會查詢，裝置可能連不上這些 IPv6 位址。
+aaaaDisabled	Only IPv4 addresses are returned for proxied domains with this LAN setting. To enable IPv6 answers, select “Route like IPv4” above.	按当前的局域网设置，代理域名只返回 IPv4 地址。要启用 IPv6 解析，请先把「局域网 IPv6」设为「与 IPv4 一样分流」。	依目前的區域網路設定，代理網域只回傳 IPv4 位址。要啟用 IPv6 解析，請先把「區域網路 IPv6」設為「與 IPv4 一樣分流」。
+aaaaUnused	Proxy DNS is off	未使用代理 DNS	未使用代理 DNS
+node6	Node IPv6 test	节点 IPv6 测试	節點 IPv6 測試
+probePassed	Passed	通过	通過
+probeFailed	Failed	未通过	未通過
+inactive	Proxy inactive	代理未运行	代理未執行
+ipv6Held	Failure protection active	故障保护中	故障保護中
+ipv6Routing	Routing rules active	分流规则已启用	分流規則已啟用
+ipv6Blocking	Block public IPv6 through this Pi	禁止经本机转发的公网 IPv6	禁止經本機轉送的公網 IPv6
+setupOff	The proxy is inactive. Only the local network can be checked.	代理未运行，目前仅检查局域网的路由和 DNS 通告。	代理未執行，目前僅檢查區域網路的路由和 DNS 通告。
+setupHeld	Failure protection applies to traffic reaching the Pi. Devices may still have another IPv6 router.	故障保护只对到达本机的流量生效，设备仍可能有其他 IPv6 路由。	故障保護只對到達本機的流量生效，裝置仍可能有其他 IPv6 路由。
+v6_exempt	IPv6 · Always direct, no router advertisement	IPv6 · 全部直连，不发送接管通告	IPv6 · 全部直連，不傳送接管通告
+check_taken	This IPv6 check · Reply received via the Pi	本次 IPv6 检查 · 回包经过树莓派	本次 IPv6 檢查 · 回應封包經過樹莓派
+check_around	This IPv6 check · Only the local test got a reply. Possible bypass or firewall filtering.	本次 IPv6 检查 · 仅局域网测试有回应，可能绕行或被防火墙拦截	本次 IPv6 檢查 · 僅區域網路測試有回應，可能繞行或被防火牆攔截
+check_unknown	This IPv6 check · Inconclusive. A firewall may block replies.	本次 IPv6 检查 · 无法判断，防火墙可能拦截了测试	本次 IPv6 檢查 · 無法判斷，防火牆可能攔截了測試
+ipv6RouteUnknown	IPv6 default route preference on the Pi is unknown.	本机 IPv6 默认路由优先级未知。	本機 IPv6 預設路由優先順序未知。
+ipv6NoRival	The Pi sees no high-preference IPv6 default route.	本机未发现高优先级的 IPv6 默认路由。	本機未發現高優先順序的 IPv6 預設路由。
+dnsUnknown	Other advertised DNS servers (RDNSS) unknown. No usable router advertisement was read.	其他路由下发的 DNS（RDNSS）未知，本次未读到有效通告。	其他路由下發的 DNS（RDNSS）未知，本次未讀到有效通告。
+dnsNotSeen	The router advertisements received during this check listed no other active DNS servers (RDNSS).	本次收到的路由通告中，未发现其他有效 DNS 地址（RDNSS）。	本次收到的路由通告中，未發現其他有效 DNS 位址（RDNSS）。
+dnsOther	Router advertisements listed %s other DNS addresses (RDNSS). Look for them in each device’s DNS settings. Queries may bypass the Pi.	路由通告中有 %s 个其他 DNS 地址（RDNSS）。请核对设备的 DNS 列表，查询可能绕过本机。	路由通告中有 %s 個其他 DNS 位址（RDNSS）。請核對裝置的 DNS 清單，查詢可能繞過本機。
+dnsScope	The Pi samples its LAN for two seconds. It cannot tell which DNS a device uses, including DHCPv6, manual or encrypted DNS.	本机仅监听局域网通告约两秒，无法确认设备实际使用的 DNS，包括 DHCPv6 下发、手动设置或加密的 DNS。	本機僅監聽區域網路通告約兩秒，無法確認裝置實際使用的 DNS，包括 DHCPv6 下發、手動設定或加密的 DNS。
+ipv6Changed	The network or settings changed during the check. Try again.	检查期间网络或设置已改变，请重新检查。	檢查期間網路或設定已變更，請重新檢查。

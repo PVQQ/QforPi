@@ -36,10 +36,13 @@
      <div id="failNote" class="result warn" hidden></div>
      <div id="statusInfo">
       <div class="stat"><span id="nodeLabel"></span><b id="active"></b></div>
-      <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
-      <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
-      <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
-      <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
+      <div id="activeRules" hidden>
+       <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
+       <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
+       <div class="stat"><span data-t="proxyAAAA"></span><span id="aaaaStatus"></span></div>
+       <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
+       <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
+      </div>
       <div class="stat"><span data-t="devices"></span><button id="deviceCount"></button></div>
      </div>
      <div id="standbyNote" class="result warn" hidden></div>
@@ -101,8 +104,12 @@
     <label class="row"><span data-t="quic"></span><input type="checkbox" role="switch" id="quic"></label>
     <p id="quicHint" data-t="quicHint"></p>
     <h2>DNS</h2>
-    <label class="row" id="localRow"><span data-t="local"></span><input id="local" inputmode="decimal" autocomplete="off"></label>
-    <label class="row"><span data-t="remote"></span><input id="remote" inputmode="decimal" autocomplete="off"></label>
+    <label class="row" id="localRow"><span data-t="local"></span><input id="local" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label class="row"><span data-t="remote"></span><input id="remote" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <p data-t="dnsAddressHint"></p>
+    <p id="dnsFallback" data-t="dnsFallback" hidden></p>
+    <label class="row"><span data-t="proxyAAAA"></span><select id="proxyAAAA"><option value="auto" data-t="aaaaAuto"></option><option value="ipv4" data-t="aaaaIPv4"></option><option value="dual" data-t="aaaaDual"></option></select></label>
+    <p id="aaaaHint"></p>
     <label class="row" id="dnsTCPRow"><span data-t="dnsTCP"></span><input type="checkbox" role="switch" id="dnsTCP"></label>
     <p id="dnsTCPHint" data-t="dnsTCPHint"></p>
     <label class="row"><span data-t="resniff"></span><input type="checkbox" role="switch" id="resniff"></label>
@@ -132,9 +139,16 @@
    </section>
 
    <section id="devices" hidden>
+    <div class="overview">
+     <div class="headline"><h2>IPv6 · DNS</h2><button id="ipv6Check" data-t="ipv6Check"></button></div>
+     <div class="stat"><span data-t="ipv6"></span><span id="lan6Status"></span></div>
+     <div class="stat" id="node6Row"><span data-t="node6"></span><span id="node6Status"></span></div>
+     <div class="stat" id="dualRow"><span data-t="proxyAAAA"></span><span id="dualStatus"></span></div>
+     <div id="ipv6Result" role="status" hidden></div>
+    </div>
+    <p id="setup6"></p>
     <div id="deviceRows"></div>
     <p id="deviceHint"></p>
-    <div class="links" id="ipv6Row" hidden><button id="ipv6Check" data-t="ipv6Check"></button></div>
     <details id="setup">
      <summary data-t="setup"></summary>
      <p id="setupHint"></p>
@@ -144,7 +158,6 @@
       <div class="row"><span data-t="gateway"></span><code id="gatewayIP"></code></div>
       <div class="row"><span>DNS</span><code id="dnsIP"></code></div>
      </div>
-     <p id="setup6"></p>
     </details>
     <h2 data-t="dhcp"></h2>
     <label class="row"><span data-t="dhcpOn"></span><input type="checkbox" role="switch" id="dhcpOn"></label>

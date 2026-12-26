@@ -11,6 +11,7 @@ class Api:
     def __init__(self, svc):
         self.svc, self.store = svc, svc.store
         self.checking = threading.Lock()
+        self.next_solicitation = 0
 
     def call(self, request):
         action = request.get('action')
@@ -46,18 +47,26 @@ class Api:
             if n and n['id'] not in known:
                 rows.append(row(n, 'snapshot', snapshot=True))
                 known.add(n['id'])
-        net = svc.net
+        net, running = svc.net, svc.status == 'running'
+        six = self.active_ipv6(state)
         return {
             'version': VERSION, 'core': core.version(), 'status': svc.status, 'detail': svc.detail,
             'blocked': svc.blocked, 'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
             'active': state.node.get('name', ''), 'standby': standby, 'groups': groups, 'nodes': rows,
             'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
-            'dns': svc.dns, 'ipv6': svc.six if svc.status == 'running' else '', 'ownDNS': svc.own_dns,
-            'net': {'dev': net.dev, 'addr': net.addr, 'prefix': net.prefix, 'router': net.router, 'ipv6': bool(net.routed6 and net.global6)} if net else None,
-            'devices': self.device_rows(state), 'dhcp': {**state.dhcp, 'running': svc.dhcp.running, 'error': svc.dhcp.error, 'other': svc.dhcp.other,
+            'dns': svc.dns if running else '', 'ipv6': six, 'ownDNS': svc.own_dns,
+            'node6': svc.node6 if six in ('proxy', 'node') else None, 'dual': svc.dual if running else None,
+            'net': {'dev': net.dev, 'addr': net.addr, 'prefix': net.prefix, 'router': net.router,
+                    'ipv6': bool(net.routed6 and net.global6 and net.link6)} if net else None,
+            'devices': self.device_rows(state, six), 'dhcp': {**state.dhcp, 'running': svc.dhcp.running, 'error': svc.dhcp.error, 'other': svc.dhcp.other,
                                                          'range': self.dhcp_range(state)}, **more}
 
-    def device_rows(self, state):
+    def active_ipv6(self, state):
+        """The core may keep its listeners during a network change or a restart."""
+        svc, net = self.svc, self.svc.net
+        return svc.six if svc.status == 'running' and net and svc.addressing(state, net) else ''
+
+    def device_rows(self, state, six):
         """The devices that use the Pi now, then the others that have a name, a rule of their
         own, or some traffic today."""
         svc = self.svc
@@ -65,14 +74,14 @@ class Api:
         for mac, ip in svc.clients:
             online.setdefault(mac, ip)
         usage, leases = svc.traffic.usage(), svc.dhcp.leases
-        here = svc.sends_ipv6() if svc.six or svc.blocked else set()
+        here = svc.sends_ipv6() if six else set()
         rest = {mac for mac, u in usage.items() if any(u['today'])} | set(state.devices)
         rows = []
         for mac in [*online, *sorted(rest - set(online))]:
             d, u = state.devices.get(mac, {}), usage.get(mac, {})
             rows.append({'mac': mac, 'ip': online.get(mac) or leases.get(mac, {}).get('ip', ''), 'online': mac in online,
                          'name': d.get('name', ''), 'host': leases.get(mac, {}).get('host', ''), 'mode': d.get('mode', ''),
-                         'ipv6': svc.ipv6_state(mac, here) if mac in online else '',
+                         'ipv6': svc.ipv6_state(mac, here) if six and mac in online and d.get('mode') != 'direct' else '',
                          **{k: u.get(k, [0, 0]) for k in ('rate', 'today', 'days')}})
         return rows
 
@@ -391,18 +400,34 @@ class Api:
         return {'ms': int((time.monotonic() - start) * 1000), 'address': found[0], 'count': len(found)}
 
     def do_ipv6Check(self, request):
-        """Ask the devices themselves which way their IPv6 goes."""
-        svc = self.svc
-        if not svc.six or not svc.net:
-            raise Failure('ipv6Off')
+        """A fresh echo result is independent of the last 15 minutes of traffic.
+        The optional LAN check also works without any managed device."""
+        svc, diagnose = self.svc, request.get('diagnose') is True
+
+        def context():
+            net = svc.net
+            return (svc.asked, svc.status, svc.six, svc.live_id(), net and (net.key(), net.link6, tuple(net.global6)))
+
         with self.checking:
-            macs = svc.advertiser.told
-            found = ra.check(svc.net, [mac for mac, _ in svc.clients if mac in macs])
-        here = svc.sends_ipv6()
-        # What a device has sent in the last minutes counts as well.
-        # Windows only answers those on the same network, which looks as if it went around.
-        result = {mac: 'taken' if way or mac in here else 'unknown' if way is None else 'around' for mac, way in found.items()}
-        return {'devices': result, 'rival': system.eager_router(svc.net)}
+            before, state, net = context(), self.store.look(), svc.net
+            six = self.active_ipv6(state)
+            if not six and not diagnose:
+                raise Failure('ipv6Off')
+            macs = {m for m, _ in svc.clients if m in svc.advertiser.told and m not in svc.advertiser.failed}
+            macs -= devices.chosen(state.devices, 'direct')
+            found = ra.check(net, sorted(macs)) if six and net and macs else {}
+            result = {m: 'taken' if way else 'unknown' if way is None else 'around' for m, way in found.items()}
+            reply = {'devices': result, 'rival': system.eager_router(net) if net else None}
+            if diagnose:
+                # Repeated checks listen passively. No solicitation during regular polling.
+                now = time.monotonic()
+                solicit = now >= self.next_solicitation
+                if solicit:
+                    self.next_solicitation = now + 30
+                reply['rdnss'] = ra.other_dns(net, solicit) if net else None
+            if context() != before:
+                raise Failure('ipv6Changed')
+            return reply
 
     def do_health(self, request):
         c = self.svc.core
@@ -432,7 +457,10 @@ class Api:
                  'state=%s mode=%s udp=%s quic=%s' % (svc.status, s['mode'], s['udp'], config.allows_quic(s)),
                  'protocol=%s transport=%s security=%s' % ((svc.live or {}).get('type', 'none'), (svc.live or {}).get('net', '-'), (svc.live or {}).get('security', '-')),
                  'proxy_dns=%s own_dns=%s resniff=%s' % (svc.dns or 'none', svc.own_dns, s['resniff']),
-                 'ipv6=%s ipv6_rules=%s' % (s['ipv6'], svc.six or 'none'),
+                 'ipv6=%s ipv6_rules=%s' % (s['ipv6'], self.active_ipv6(state) or 'none'),
+                 'proxy_aaaa=%s proxy_aaaa_active=%s node_ipv6=%s' % (
+                     s['proxyAAAA'], known(svc.dual if svc.status == 'running' else None),
+                     known(svc.node6 if self.active_ipv6(state) in ('proxy', 'node') else None)),
                  # The name of an adapter can hold its address.
                  'network=%s ipv6_router=%s ipv6_global=%s' % (re.sub('[0-9a-f]{12}', '*', net.dev) if net else 'none', bool(net and net.routed6), bool(net and net.global6)),
                  'devices=%d ipv6_told=%d ipv6_here=%d ipv6_failed=%d' % (len(svc.clients), len(svc.advertiser.told), len(svc.sends_ipv6()), len(svc.advertiser.failed)),

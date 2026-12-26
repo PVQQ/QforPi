@@ -5,12 +5,13 @@ import hashlib
 import http.client
 import ipaddress
 import os
+import selectors
 import socket
 import ssl
 import time
 from urllib.parse import urljoin, urlsplit
 
-from . import VERSION, Failure
+from . import VERSION, Failure, config
 
 # Services answer clients they know with a list of links.
 AGENT = 'v2rayN/7.16.0 QforPi/' + VERSION
@@ -140,6 +141,8 @@ def check(path, limit, host='www.google.com'):
                 s.sendall(('GET /generate_204 HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' % host).encode())
                 head = b''
                 while b'\r\n' not in head:
+                    if len(head) > 8192 or time.monotonic() - start >= limit:
+                        raise Failure('check')
                     s.settimeout(left())
                     part = s.recv(1024)
                     if not part:
@@ -176,25 +179,39 @@ def udp_dns(address, tries=2, wait=2.0):
     return b''
 
 
-def tcp_dns(path, tries=2, wait=4.0):
-    """The same over TCP. A connection alone proves nothing, because Xray accepts it
-    before it knows."""
-    for _ in range(tries):
-        try:
-            with socket.socket(socket.AF_UNIX) as s:
-                s.settimeout(wait)
-                s.connect(path)
-                s.sendall(len(QUERY).to_bytes(2, 'big') + QUERY)
-                data = b''
-                while len(data) < 14:
-                    part = s.recv(1500)
-                    if not part:
-                        break
-                    data += part
-                if is_reply(data[2:]):
+V6_WAIT = 2.0
+
+
+def has_ipv6(path, wait=V6_WAIT):
+    """Race the node's TCP DNS tunnels under one deadline. Xray accepts locally even
+    when the node has no IPv6, so wait for a complete reply to our question."""
+    end = time.monotonic() + wait
+    query = os.urandom(2) + QUERY[2:]
+    with contextlib.ExitStack() as sockets, selectors.DefaultSelector() as ready:
+        for target in config.ipv6_names(path):
+            with contextlib.suppress(OSError):
+                s = sockets.enter_context(socket.socket(socket.AF_UNIX))
+                s.setblocking(False)
+                s.connect(target)
+                s.sendall(len(query).to_bytes(2, 'big') + query)
+                ready.register(s, selectors.EVENT_READ, bytearray())
+        while ready.get_map() and time.monotonic() < end:
+            for key, _ in ready.select(end - time.monotonic()):
+                s, data = key.fileobj, key.data
+                try:
+                    part = s.recv(4096)
+                except OSError:
+                    part = b''
+                if not part:
+                    ready.unregister(s)
+                    continue
+                data.extend(part)
+                if len(data) < 2 or len(data) < 2 + int.from_bytes(data[:2], 'big'):
+                    continue
+                ready.unregister(s)
+                reply = data[2:2 + int.from_bytes(data[:2], 'big')]
+                if is_reply(reply, query[:2]) and reply[4:6] == query[4:6] and reply[12:len(query)] == query[12:]:
                     return True
-        except OSError:
-            continue
     return False
 
 
@@ -214,7 +231,8 @@ def lookups(names, server, most=32, wait=1.5, tries=2, port=53):
         results[name] = {}
         waiting.extend((name, kind, labels, tries) for kind in (1, 28))
     asked = {}      # number of the question: what it was, and until when to wait
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    family = socket.AF_INET6 if ':' in server else socket.AF_INET
+    with socket.socket(family, socket.SOCK_DGRAM) as s:
         s.connect((server, port))
         while waiting or asked:
             now, finished = time.monotonic(), []

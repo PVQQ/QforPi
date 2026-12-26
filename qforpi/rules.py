@@ -24,6 +24,10 @@ def base(net, dns):
 
     The sets up and down count the bytes of each device, for the page. seen6 has those
     that send their IPv6 here."""
+    # Plain IPv4 forwarding cannot DNAT to an IPv6 resolver. This also applies
+    # when the stand-alone recovery command has to rebuild the base table.
+    if dns and ':' in dns:
+        dns = net.router
     six = '\n  meta nfproto ipv6 return' if not net.global6 else ''
     inbound = ''
     for version, name, family in (('ipv4', 'in4', 'ip'), ('ipv6', 'in6', 'ip6')):

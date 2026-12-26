@@ -122,6 +122,79 @@ class Advertiser:
 
 # ------------------------------------------------------ whether it has worked
 
+def advertised_dns(data):
+    """RDNSS options of one router advertisement, including withdrawals (RFC 8106).
+    None for an incomplete or malformed advertisement, never an all-clear."""
+    if len(data) < 16 or data[:2] != b'\x86\0':
+        return None
+    pos, servers = 16, {}
+    while pos < len(data):
+        if pos + 2 > len(data):
+            return None
+        kind, size = data[pos], data[pos + 1] * 8
+        if not size or pos + size > len(data):
+            return None
+        if kind == 25:
+            if size < 24 or (size - 8) % 16:
+                return None
+            lifetime = int.from_bytes(data[pos + 4:pos + 8], 'big')
+            for start in range(pos + 8, pos + size, 16):
+                address = ipaddress.IPv6Address(data[start:start + 16])
+                if address.is_unspecified or address.is_multicast or address.is_loopback or address.ipv4_mapped:
+                    return None
+                servers[str(address)] = lifetime
+        pos += size
+    return servers
+
+
+def other_dns(net, solicit):
+    """Count distinct DNS servers other than this Pi in RAs seen during a manual check.
+    None if no usable RA arrived. This says nothing about what a client actually uses."""
+    if not net.link6:
+        return None
+    own = {net.link6, config.OWN6, *net.global6}
+    seen, heard = {}, False
+    try:
+        index = socket.if_nametoindex(net.dev)
+        with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as s:
+            # Linux verifies the ICMPv6 checksum. Accept only router advertisements.
+            mask = [0xffffffff] * 8
+            mask[134 // 32] ^= 1 << (134 % 32)
+            s.setsockopt(socket.IPPROTO_ICMPV6, 1, struct.pack('=8I', *mask))  # ICMP6_FILTER
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.dev.encode() + b'\0')
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_RECVHOPLIMIT, 1)
+            s.settimeout(1)
+            if solicit:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+                s.sendto(b'\x85' + bytes(7), ('ff02::2', 0, 0, index))
+            end = time.monotonic() + 2
+            for _ in range(128):
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                s.settimeout(left)
+                try:
+                    data, info, flags, peer = s.recvmsg(8192, socket.CMSG_SPACE(4))
+                except socket.timeout:
+                    break
+                source = peer[0].partition('%')[0]
+                if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or peer[3] != index or source in own:
+                    continue
+                if not ipaddress.IPv6Address(source).is_link_local or (
+                        socket.IPPROTO_IPV6, socket.IPV6_HOPLIMIT, struct.pack('=i', 255)) not in info:
+                    continue
+                servers = advertised_dns(data)
+                if servers is not None:
+                    heard = True
+                    for addr, seconds in servers.items():
+                        if addr not in own:
+                            seen[source, addr] = time.monotonic() + seconds
+    except OSError:
+        return None
+    now = time.monotonic()
+    return len({addr for (_, addr), until in seen.items() if until > now}) if heard else None
+
+
 def ping(targets, source, dev, wait=1.0):
     """Ask several addresses for a sign of life, from one of our own. Return those that
     have answered."""

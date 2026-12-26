@@ -24,6 +24,7 @@ DEFAULTS = {
     'proxy': '',
     'fallback': 'proxy',    # custom mode: where everything else goes
     'ipv6': 'proxy',        # proxy, block or direct
+    'proxyAAAA': 'auto',    # auto, ipv4 or dual, for names resolved through a node
     # Vision hands HTTPS over TCP to the kernel, while every proxied QUIC packet is
     # encrypted again, so QUIC starts blocked and browsers use TCP.
     'quic': False,
@@ -46,6 +47,7 @@ DEFAULTS = {
 # What Xray and the rules do not depend on.
 PASSIVE = ('selected', 'failover', 'strict', 'boot', 'fetch', 'nodesEvery', 'geoEvery', 'hour', 'geositeURL', 'geoipURL')
 CHOICES = {'mode': ('split', 'global', 'custom'), 'fallback': ('proxy', 'direct'), 'ipv6': ('proxy', 'block', 'direct'),
+           'proxyAAAA': ('auto', 'ipv4', 'dual'),
            'strict': ('', 'block', 'always'),
            'fetch': ('auto', 'proxy', 'direct'), 'nodesEvery': (0, 1, 3, 7), 'geoEvery': (0, 1, 3, 7), 'hour': range(24)}
 CATEGORY = re.compile(r'[a-z0-9][a-z0-9_.!-]*(@[a-z0-9_!-]+)?')
@@ -81,11 +83,14 @@ def check(values):
         s[key] = v.strip() if isinstance(v, str) else v
     for key in ('local', 'remote'):
         try:
-            a = ipaddress.IPv4Address(s[key])
+            a = ipaddress.ip_address(s[key])
         except ValueError:
             raise Failure('settings') from None
         if a.is_loopback or a.is_multicast or a.is_unspecified or a.is_reserved:
             raise Failure('settings')
+        if a.version == 6 and (a.is_link_local or a.ipv4_mapped or '%' in s[key] or str(a) == OWN6):
+            raise Failure('settings')
+        s[key] = str(a)
     for key in ('geositeURL', 'geoipURL'):
         if s[key] and not valid_url(s[key]):
             raise Failure('url')
@@ -212,7 +217,13 @@ def tunnel(tag, listen, at=None, **settings):
     return inbound
 
 
-def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
+def proxy_aaaa(s, six, node6):
+    """Direct names have their own policy. Only managed networks get proxied AAAA."""
+    return (six == 'proxy' and proxy_dns(s) != 'off' and
+            (s['proxyAAAA'] == 'dual' or s['proxyAAAA'] == 'auto' and node6))
+
+
+def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=False):
     """Build the configuration.
 
     lan is the IPv4 address that answers DNS, sockets the folder for listeners that
@@ -234,7 +245,7 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
         inbounds.append(tunnel('resolver6', OWN6, RESOLVER, address='1.1.1.1', port=53, network='tcp,udp'))
     if six == 'proxy':
         # Tells whether the server of the node has IPv6.
-        inbounds.append(tunnel('check6', sockets + '/check6', address='2606:4700:4700::1111', port=53, network='tcp'))
+        inbounds.extend(ipv6_listeners(sockets))
     # Where names are looked up at home unless listed, those abroad can lead to a wrong
     # address. A device that must use the node for everything then has to go by the name.
     distrust = s['resniff'] or s['mode'] == 'custom' and s['fallback'] == 'direct'
@@ -264,13 +275,14 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     # Lookups that Xray makes itself carry the tag of their resolver. These rules come
     # before any that go by destination.
     tag(['resolver', 'resolver6'], 'dns')
-    tag(['relay', 'check', 'check6'], 'proxy')
+    tag(['relay', 'check', *ipv6_names()], 'proxy')
     tag(['check-dns', 'foreign-dns'], via_dns)
     tag(['local-dns'], 'direct')
     routes.append({'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'})
     send('proxy', inboundTag=['everything', 'everything6'])
 
     both = 'UseIP' if six == 'proxy' else 'UseIPv4'
+    through_node = 'UseIP' if proxy_aaaa(s, six, node6) else 'UseIPv4'
     home = {'address': router or 'localhost', 'tag': 'local-dns', 'skipFallback': True, 'finalQuery': True,
             'domains': ['domain:lan', 'domain:local', 'domain:home.arpa', 'regexp:^[^.]+$'], 'queryStrategy': both}
     resolvers = [home]
@@ -281,14 +293,14 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
 
     def resolve(to, domains=None):
         direct = {'address': s['local'], 'tag': 'local-dns', 'finalQuery': True, 'queryStrategy': both}
-        # Proxied names keep to IPv4, so that they do not depend on what the server of
-        # the node can do.
-        tcp = {'address': 'tcp://' + s['remote'], 'tag': 'foreign-dns', 'finalQuery': True, 'queryStrategy': 'UseIPv4'}
+        host = s['remote']
+        tcp = {'address': 'tcp://' + ('[%s]:53' % host if ':' in host else host),
+               'tag': 'foreign-dns', 'finalQuery': True, 'queryStrategy': through_node}
         group = [direct] if to == 'direct' else [tcp]
         if to == 'proxy' and transport == 'udp':
             # Xray opens a connection for each tcp:// query, UDP queries share one. TCP
             # covers a lost answer.
-            group.insert(0, {'address': s['remote'], 'tag': 'foreign-dns', 'timeoutMs': 2000, 'queryStrategy': 'UseIPv4'})
+            group.insert(0, {'address': host, 'tag': 'foreign-dns', 'timeoutMs': 2000, 'queryStrategy': through_node})
         for server in group:
             if domains:
                 server.update(domains=domains, skipFallback=True)
@@ -321,16 +333,32 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None):
     }
 
 
-def build_probe(items, sockets, pins=None, dns='223.5.5.5'):
-    """One listener for each node, which leads to Google through it."""
+V6_PROBES = ('2606:4700:4700::1111', '2001:4860:4860::8888')
+
+
+def ipv6_names(name='check6'):
+    """Socket names for the different destinations of one IPv6 test."""
+    return [name] + ['%s-%d' % (name, i) for i in range(1, len(V6_PROBES))]
+
+
+def ipv6_listeners(sockets, name='check6'):
+    return [tunnel(tag, sockets + '/' + tag, address=address, port=53, network='tcp')
+            for tag, address in zip(ipv6_names(name), V6_PROBES)]
+
+
+def build_probe(items, sockets, pins=None, dns='223.5.5.5', ipv6=False):
+    """The HTTPS test and optional IPv6 tests of each node share its one outbound."""
     inbounds, outbounds = [], []
     # Without this, looking up the server of a node would lead through a node.
     routes = [{'type': 'field', 'inboundTag': ['local-dns'], 'outboundTag': 'direct'}]
     for i, n in enumerate(items):
         name = str(i)
-        inbounds.append(tunnel(name, '%s/%s' % (sockets, name), address='www.google.com', port=443, network='tcp'))
+        checks = [tunnel(name, '%s/%s' % (sockets, name), address='www.google.com', port=443, network='tcp')]
+        if ipv6:
+            checks += ipv6_listeners(sockets, name + '-6')
+        inbounds.extend(checks)
         outbounds.append(nodes.outbound(n, name, pins=pins))
-        routes.append({'type': 'field', 'inboundTag': [name], 'outboundTag': name})
+        routes.append({'type': 'field', 'inboundTag': [c['tag'] for c in checks], 'outboundTag': name})
     outbounds.append({'protocol': 'freedom', 'tag': 'direct'})
     return {'log': {'loglevel': 'none'}, 'dns': {'servers': [{'address': dns, 'tag': 'local-dns'}]}, 'inbounds': inbounds, 'outbounds': outbounds,
             'routing': {'rules': routes}}

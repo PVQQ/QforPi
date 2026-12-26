@@ -130,9 +130,14 @@ def find_net(wanted=''):
 
 
 def eager_router(net):
-    """Whether the main router, too, claims a high preference for its IPv6. Devices then may
-    choose either."""
-    return any(r.get('pref') == 'high' for r in query('ip', '-j', '-6', 'route', 'show', 'default', 'dev', net.dev))
+    """High preference on a default route *here*. A client can have different routes.
+    Some systems do not tell us the preference, or have no route to inspect."""
+    routes = query('ip', '-j', '-6', 'route', 'show', 'default', 'dev', net.dev)
+    if any(r.get('pref') == 'high' for r in routes):
+        return True
+    if routes and all(r.get('pref') in ('medium', 'low') for r in routes):
+        return False
+    return None
 
 
 def borrowed(net):
