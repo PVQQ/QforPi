@@ -480,6 +480,26 @@ def test_strict(w):
     p.ok('clearErrors')
     p.apply('start')
 
+    # A missing policy route, first before the loop can react, then while ip
+    # refuses to put it back. The second case must be visible on the page.
+    path = w.folder + '/bin/ip'
+    with open(path, 'w') as f:
+        f.write('#!/bin/sh\n[ "$1 $2 $3" = "-4 rule add" ] && exit 1\nexec %s "$@"\n' % shutil.which('ip'))
+    os.chmod(path, 0o755)
+    before = len(w.direct())
+    w.qforpi.send_signal(signal.SIGSTOP)
+    try:
+        lab.ns('pi', 'ip rule del pref 109')
+        expect('marked traffic stays here without a route', c("web('%s', timeout=1)" % lab.SITE), '^failed')
+    finally:
+        w.qforpi.send_signal(signal.SIGCONT)
+    p.wait('firewall', blocked=True)
+    expect('a failed repair holds traffic', c("web('%s', timeout=1)" % lab.SITE), '^failed')
+    expect('nothing went direct during repair', w.direct(before), [])
+    os.unlink(path)
+    p.wait(limit=100)
+    expect('proxy works again after repair', c(far), '^' + lab.NODE)
+
     # A client that tries all the time, while all kinds of things happen
     before = len(w.direct())
     busy = lab.spawn('client', sys.executable, '-c', """

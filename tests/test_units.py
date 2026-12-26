@@ -16,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 folder = tempfile.mkdtemp()
 os.environ.update(QFORPI_HOME=folder, QFORPI_RUN=folder, QFORPI_DATA=folder, QFORPI_RULES=folder)
@@ -1260,6 +1261,63 @@ class Scripts(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 main.passwd([])
             self.assertIn(reason, e.exception.code)
+
+
+class PolicyRoutes(unittest.TestCase):
+    def test_both_families_when_needed(self):
+        def run(*args):
+            if 'del' in args or '-6' in args and 'add' in args:
+                return False, 'not available'
+            return True, ''
+        with patch.object(system, 'run', run), patch.object(system, 'routes_intact', return_value=True):
+            self.assertFalse(system.policy_routes(True, 'proxy'))
+            self.assertTrue(system.policy_routes(True, ''))
+            self.assertTrue(system.policy_routes(True, 'block'))
+
+    def test_route_and_rule_must_match(self):
+        rule = '109:\tfrom all fwmark 0x40000000/0x40000000 lookup 19534'
+        route = 'local default dev lo scope host'
+        addr = ipaddress.IPv6Address(config.OWN6).packed.hex() + ' 01 80 00 80 lo'
+        for family in ('-4', '-6'):
+            def run(*args):
+                return True, ((r if 'rule' in args else t) if family in args else (rule if 'rule' in args else route))
+            with patch.object(system, 'run', run), patch.object(system, 'read', return_value=addr):
+                for r, t in ((rule, route), (rule.replace('19534', '100'), route), (rule.replace('/0x40000000', ''), route),
+                             (rule, 'local 192.0.2.1 dev lo'), (rule, 'local default dev eth0')):
+                    with self.subTest(family=family, rule=r, table=t):
+                        self.assertEqual(system.routes_intact('proxy'), (r, t) == (rule, route))
+                if family == '-6':
+                    self.assertTrue(system.routes_intact('block'))
+                    with patch.object(system, 'read', return_value=''):
+                        self.assertFalse(system.routes_intact('block'))
+
+    def test_missing_after_a_successful_write(self):
+        with patch.object(system, 'run', lambda *args: ('del' not in args, '')), patch.object(system, 'routes_intact', return_value=False):
+            self.assertFalse(system.policy_routes(True, 'proxy'))
+
+    def test_failed_repair(self):
+        for strict, addr, route in (('always', True, False), ('block', False, True), ('', True, False)):
+            with self.subTest(strict=strict), contextlib.ExitStack() as stack:
+                state = store.State()
+                state.enabled, state.node, state.settings['strict'] = True, nodes.parse(REALITY), strict
+                svc = service.Service(types.SimpleNamespace(look=lambda: state), 8866)
+                svc.net, svc.core, svc.mode6 = NET, Mock(alive=True), 'proxy'
+                svc.asked6 = time.monotonic()
+                svc.rules, svc.have = ('installed',), svc.fingerprint(state, state.node, NET)
+                svc.settings, svc.hosts = state.settings, []
+                svc.seen_state, svc.seen_live, svc.live = state, state.node, state.node
+                svc.devices, svc.be_gateway, svc.strict_file, svc.traffic = Mock(return_value=[]), Mock(), Mock(), Mock()
+                svc.write_rules, svc.advertiser = Mock(), Mock()
+                for name, value in {'find_net': (NET, ''), 'tables': {'qforpi_base': 1, 'qforpi': 2}, 'routes_intact': False,
+                                    'own_address': addr, 'policy_routes': route, 'replace': '', 'clean_up': None}.items():
+                    stack.enter_context(patch.object(system, name, return_value=value))
+                with self.assertRaises(Failure) as e:
+                    svc.tick()
+                svc.fail(e.exception, svc.asked)
+                self.assertEqual((svc.status, svc.blocked), ('firewall', bool(strict)))
+                self.assertIsNone(svc.have)
+                self.assertGreater(svc.retry, time.monotonic())
+                system.clean_up.assert_called_once_with(keep=bool(strict))
 
 
 class TurnedOff(unittest.TestCase):

@@ -341,30 +341,38 @@ def after_service(result):
         clean_up()
 
 
-def policy_routes(on):
-    """Marked packets go to the local listeners, whatever their address."""
+def policy_routes(on, six=''):
+    """Marked packets go to the local listeners. Check what the kernel kept, as
+    network managers may remove a rule as soon as it is written."""
     for family, everything in (('-4', '0.0.0.0/0'), ('-6', '::/0')):
         rule = ('pref', str(PREF), 'fwmark', '%#x/%#x' % (MARK, MARK), 'lookup', str(TABLE))
         while run('ip', family, 'rule', 'del', *rule)[0]:
             pass
         run('ip', family, 'route', 'flush', 'table', str(TABLE))
-        if on:
+        if on and (family == '-4' or six == 'proxy'):
             ok = run('ip', family, 'route', 'add', 'local', everything, 'dev', 'lo', 'table', str(TABLE))[0]
             ok = ok and run('ip', family, 'rule', 'add', *rule)[0]
-            if not ok and family == '-4':
+            if not ok:
                 return False
-    return True
+    return not on or routes_intact(six)
 
 
 def routes_intact(six):
     """Whether what policy_routes and own_address did is still there. systemd-networkd
     for one removes rules that it does not know when it starts."""
-    for family in ('-4', '-6') if six else ('-4',):
-        rules, table = (run('ip', family, *q)[1] for q in (('rule', 'show', 'pref', str(PREF)), ('route', 'show', 'table', str(TABLE))))
-        if '%#x' % MARK not in rules or 'local' not in table:
+    wanted = [str(PREF) + ':', 'from', 'all', 'fwmark', '%#x/%#x' % (MARK, MARK), 'lookup', str(TABLE)]
+    for family in ('-4', '-6') if six == 'proxy' else ('-4',):
+        ok, rules = run('ip', family, '-N', 'rule', 'show', 'pref', str(PREF))
+        if not ok or not any(line.split()[:len(wanted)] == wanted for line in rules.splitlines()):
             return False
+        ok, table = run('ip', family, 'route', 'show', 'table', str(TABLE))
+        default = '0.0.0.0/0' if family == '-4' else '::/0'
+        if not ok or not any(line.split()[:4] in (['local', 'default', 'dev', 'lo'], ['local', default, 'dev', 'lo'])
+                             for line in table.splitlines()):
+            return False
+    # Blocking IPv6 still needs the DNS listener, but no IPv6 TPROXY route.
     own = ipaddress.IPv6Address(config.OWN6).packed.hex()
-    return not six or any(line.startswith(own) for line in read('/proc/net/if_inet6').splitlines())
+    return not six or any(line.startswith(own + ' ') and line.split()[-1] == 'lo' for line in read('/proc/net/if_inet6').splitlines())
 
 
 def own_address(on):

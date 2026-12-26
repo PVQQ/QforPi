@@ -68,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/PVQQ/QforPi/main/install.sh | sudo 
 
 ## 升级和卸载
 
-管理页的「系统」里可以检查更新，QforPi 和 Xray 分开升级。重新运行一遍安装命令也能升级，配置都会留着。如果新版本启动不了，会自动换回旧版本。
+管理页的「系统」里可以检查更新，QforPi 和 Xray 分开升级。重新运行一遍安装命令也能升级，配置都会留着。如果升级前代理正在运行，安装脚本会等管理页和代理都恢复后才删除旧版本。新版本启动失败或代理迟迟没恢复，就会自动换回旧版本。
 
 ```sh
 sudo qforpi passwd                               # 忘了密码，重新设一个
