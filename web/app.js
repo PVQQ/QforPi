@@ -1,7 +1,15 @@
 (() => {
 'use strict';
 const messages = __LABELS__;
-const lang = (navigator.language || 'zh-CN').toLowerCase();
+// Preferences stay with this browser. Node IDs, never the links or credentials.
+function pref(key, fallback) {
+  try { return JSON.parse(localStorage.getItem('qforpi.' + key)) ?? fallback; } catch { return fallback; }
+}
+function remember(key, value) {
+  try { localStorage.setItem('qforpi.' + key, JSON.stringify(value)); return true; } catch { return false; }
+}
+const language = pref('language', 'auto');
+const lang = (language === 'auto' ? navigator.language || 'zh-CN' : language).toLowerCase();
 const index = /^zh-(tw|hk|mo|hant)/.test(lang) ? 2 : lang.startsWith('en') ? 0 : 1;
 document.documentElement.lang = ['en', 'zh-CN', 'zh-TW'][index];
 
@@ -19,6 +27,62 @@ const make = (tag, content, parent) => {
   return n;
 };
 all('[data-t]', n => { n.textContent = t(n.dataset.t); });
+
+const icons = {
+  home: 'M3 10 12 3 21 10V20H15V14H9V20H3Z',
+  globe: 'M22 12A10 10 0 1 1 2 12 10 10 0 0 1 22 12 M2 12H22 M12 2Q4 12 12 22Q20 12 12 2',
+  route: 'M6 3A3 3 0 1 1 6 9A3 3 0 1 1 6 3 M18 15A3 3 0 1 1 18 21A3 3 0 1 1 18 15 M9 6H17A3 3 0 0 1 17 12H7A3 3 0 0 0 7 18H15',
+  screen: 'M2 4H18V8M2 4V16H9M7 20H11M9 16V20M14 10H22V21H14ZM18 18.5H18.1',
+  sliders: 'M3 7H6M11 7H21M6 7A2.5 2.5 0 1 1 11 7 2.5 2.5 0 0 1 6 7M3 17H13M18 17H21M13 17A2.5 2.5 0 1 1 18 17 2.5 2.5 0 0 1 13 17',
+  moon: 'M20 14A9 9 0 0 1 10 3 9 9 0 1 0 20 14Z',
+  language: 'M2 5H14M8 2V5M11 5Q10 12 3 16M5 8Q6 12 11 14M13 21L17 10 22 21M15 17H20',
+  logout: 'M9 4H4V20H9M10 12H21M16 7L21 12 16 17',
+  arrows: 'M4 7H20L16 3M20 17H4L8 21', down: 'M12 4V20M5 13L12 20 19 13', up: 'M12 20V4M5 11L12 4 19 11',
+  pulse: 'M2 12H7L10 4 14 20 17 12H22',
+  layers: 'M2 7L12 2 22 7 12 12ZM2 12L12 17 22 12M2 17L12 22 22 17',
+  clock: 'M22 12A10 10 0 1 1 2 12 10 10 0 0 1 22 12 M12 6V12L16 14',
+  star: 'M12 2L15 8.5 22 9.5 17 14.5 18 22 12 18.5 5.5 22 7 14.5 2 9.5 9 8.5Z',
+  phone: 'M6 2H18V22H6ZM11 19H13', desktop: 'M2 4H22V17H2ZM12 17V21M7 21H17',
+  tv: 'M2 5H22V19H2ZM6 22L8 19M18 22L16 19',
+};
+function svg(parent, tag, attrs) {
+  const part = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) part.setAttribute(key, value);
+  parent.append(part);
+  return part;
+}
+function icon(parent, name) {
+  if (!document.createElementNS) return;
+  const art = svg(parent, 'svg', { class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  svg(art, 'path', { d: icons[name] });
+}
+all('[data-icon]', n => icon(n, n.dataset.icon));
+if (document.createElementNS) {
+  for (let i = 0; i < 30; i++) {
+    const d = 'M0 ' + (142 + i * 2) + ' C220 ' + (274 - i * 7) + ' 330 ' + (-130 + i * 15) + ' 635 ' + (158 - i * 5);
+    svg(el('waves'), 'path', { d });
+  }
+}
+el('language').value = language;
+el('language').onchange = () => {
+  if (edits().length || !el('editor').hidden || adding || el('source').value !== sourceURL) {
+    el('language').value = language;
+    return message(t('languageWait'), true);
+  }
+  if (remember('language', el('language').value)) location.reload();
+  else { el('language').value = language; message(t('storageOff'), true); }
+};
+el('theme').value = pref('theme', 'auto');
+el('theme').setAttribute('aria-label', t('appearance'));
+el('logout').setAttribute('aria-label', t('logout'));
+const dark = window.matchMedia?.('(prefers-color-scheme: dark)');
+function setTheme() {
+  const mode = el('theme').value;
+  document.documentElement.dataset.theme = mode === 'auto' ? dark?.matches ? 'dark' : 'light' : mode;
+}
+setTheme();
+dark?.addEventListener?.('change', setTheme);
+el('theme').onchange = () => { remember('theme', el('theme').value); setTheme(); };
 
 // ------------------------------------------------------------------ the node form
 
@@ -152,13 +216,95 @@ const getOpts = () => Object.fromEntries(fields.map(k => {
   const n = el(k);
   return [k, n.type === 'checkbox' ? n.checked : typeof state.options[k] === 'number' ? Number(n.value) : n.value.trim()];
 }));
-const dirty = () => { const o = getOpts(); return inputs.some(k => o[k] !== state.options[k]); };
+const edits = () => { const o = getOpts(); return inputs.filter(k => o[k] !== state.options[k]); };
+const conflicts = new Set();
+let pollNumber = 0, session = 0, lastSeen = 0, disconnected = false;
+let rollbackTimer, deadline = 0;
+
+function writeInput(k, value) {
+  const n = el(k);
+  n[n.type === 'checkbox' ? 'checked' : 'value'] = value;
+}
+
+// The last server snapshot, this tab's draft and the newly received settings
+// can all differ. Never treat another tab's change as an edit made here.
+function mergeOptions(next, action) {
+  const reset = ['init', 'apply', 'start', 'restore'].includes(action);
+  const savedGeo = ['geo', 'resetGeo'].includes(action);
+  const local = reset ? null : getOpts();
+  for (const k of inputs) {
+    const value = next.options[k];
+    if (reset || (savedGeo && ['geositeURL', 'geoipURL'].includes(k))) {
+      conflicts.delete(k);
+      writeInput(k, value);
+    } else if (local[k] === value) {
+      conflicts.delete(k);
+    } else if (state.options[k] !== value) {
+      if (local[k] === state.options[k]) writeInput(k, value);
+      else conflicts.add(k);
+    }
+  }
+}
+
+function showEdits() {
+  const changed = edits();
+  for (const k of conflicts) if (!changed.includes(k)) conflicts.delete(k);
+  const names = { mode: 'route', direct: 'myDirect', proxy: 'myProxy', fetch: 'fetchBy' };
+  const label = k => k === 'geositeURL' ? 'Geosite' : k === 'geoipURL' ? 'GeoIP' : t(names[k] || k);
+  text('conflictText', t('fieldConflict').replace('%s', [...conflicts].map(label).join(t('comma'))));
+  show('conflictNote', !!conflicts.size);
+  text('pendingCount', t('unsavedChanges').replace('%s', changed.length));
+  show('pendingCount', changed.length > 0);
+  show('undo', changed.length > 0);
+  el('actions').dataset.dirty = String(changed.length > 0);
+  return changed.length;
+}
+
+function countdown() {
+  clearTimeout(rollbackTimer);
+  if (!state?.rollback) return;
+  const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  text('rollbackText', left ? t('trialSettings').replace('%s', left) : t('trialExpired'));
+  if (left) rollbackTimer = setTimeout(countdown, 1000);
+  else el('confirmSettings').disabled = true;
+}
+
+function clearProbes() {
+  notify('ms'); notify('dnsMs'); clearCheck(); invalidateExtras();
+}
+const probeContext = s => s && JSON.stringify([s.status, s.active, s.standby, s.options, s.net, s.ipv6, s.node6, s.dual, s.dns, s.ownDNS, s.geo]);
+const nodeContext = s => s && JSON.stringify([s.groups, s.nodes, s.options.selected, s.standby]);
+function lostConnection() {
+  if (!state) return;
+  disconnected = true;
+  clearProbes();
+  feedback();
+  notify('connection', t('offlineSince').replace('%s', when(lastSeen)), 'warn');
+  text('status', t('disconnected'));
+  el('status').dataset.state = 'disconnected';
+  show('activeRules', false);
+  lock(false);
+}
 
 async function send(path, body) {
-  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QforPi': '1' }, body: JSON.stringify(body || {}) });
-  if (r.status === 401) { locked(); throw Error('login'); }
-  if (!r.ok) throw Error('service');
-  return r.json();
+  const started = session, controller = new AbortController();
+  // Leave enough time for imports and rule downloads on a slow connection.
+  const timeout = setTimeout(() => controller.abort(), ['state', 'health', 'subscription'].includes(body?.action) ? 8000 : 180000);
+  try {
+    const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QforPi': '1' },
+      body: JSON.stringify(body || {}), signal: controller.signal });
+    if (started !== session) throw Error('login');
+    if (r.status === 401) { locked(); throw Error('login'); }
+    if (!r.ok) throw Error('service');
+    const data = await r.json();
+    if (started !== session) throw Error('login');
+    return data;
+  } catch (e) {
+    if (started !== session) throw Error('login');
+    throw e;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 const call = (action, extra = {}) => send('action', { action, ...extra });
 
@@ -201,19 +347,31 @@ function nodePanel() {
 
 function lock(value) {
   busy = value;
-  const blocked = busy || state.broken;
+  if (busy) ++pollNumber;
+  const blocked = busy || state.broken || disconnected, trial = !!state.rollback;
+  const count = showEdits();
+  el('app').dataset.stale = String(disconnected);
   all('#app button,#app input,#app textarea,#app select', n => { n.disabled = blocked; });
   all('nav button,#logout', n => { n.disabled = false; });
   const empty = !state.options.selected;
-  el('enabled').disabled = busy || (!on() && (state.broken || empty));
+  el('enabled').disabled = busy || disconnected || state.status === 'stopping' || (!on() && !state.enabled && (state.broken || empty || !!conflicts.size || trial));
   el('dnsCheck').disabled = el('test').disabled = blocked || state.status !== 'running';
-  el('apply').disabled = blocked || empty || !dirty();
+  el('apply').disabled = blocked || empty || !count || !!conflicts.size || trial;
+  el('confirmSettings').disabled = blocked || !trial || state.status !== 'running' || Date.now() >= deadline;
+  el('revertSettings').disabled = blocked || !trial;
+  el('update').disabled = blocked || trial || conflicts.has('geoipURL') || conflicts.has('geositeURL');
+  el('reset').disabled = el('update').disabled;
+  if (trial) for (const k of inputs) el(k).disabled = true;
   el('rename').disabled = blocked || !currentGroup() || el('groupName').value.trim() === currentGroup()?.name;
   el('refresh').disabled = blocked || !sourceURL;
   el('group').disabled = blocked || adding;
   el('nodeType').disabled = blocked || !!editing;
   nodePanel();
-  show('test', state.status === 'running');
+  if (disconnected) {
+    el('nodeNotice').dataset.phase = 'disconnected';
+    text('nodePhase', t('disconnected'));
+  }
+  show('test', !disconnected && state.status === 'running');
   show('reset', state.customGeo);
   show('udpHint', !el('udp').checked);
   show('dnsTCPRow', el('udp').checked); show('dnsTCPHint', el('udp').checked);
@@ -235,14 +393,20 @@ function lock(value) {
   if (testing) el('testAll').disabled = false;
 }
 
-function switchTo(name) {
+function switchTo(name, initial = false) {
+  text('pageName', t(name === 'nodes' ? 'node' : name));
+  window.scrollTo?.(0, 0);
   tab = name; clearCheck(); message(); clearSource(); closeEditor();
   adding = false;
   all('nav button', n => n.setAttribute('aria-pressed', String(n.dataset.tab === tab)));
   all('section', n => { n.hidden = n.id !== tab; });
   show('actions', tab === 'general' || tab === 'network');
   lock(busy);
-  if (['devices', 'system'].includes(tab) && !busy) { clearTimeout(timer); refresh(); }
+  if (!initial && !busy) {
+    clearTimeout(timer);
+    if (['general', 'devices', 'system'].includes(tab)) refresh();
+    else schedule();
+  }
 }
 function clearSource() { sourceURL = ''; el('source').value = ''; el('groupName').value = ''; }
 
@@ -293,11 +457,19 @@ function paintResult(id) {
   cell.textContent = verdict(id);
   cell.classList.toggle('danger', results.get(id) === 0);
 }
+const favoriteIDs = pref('favorites', []);
+const favorites = new Set(Array.isArray(favoriteIDs) ? favoriteIDs : []);
+const probes6 = new Map();
+let onlyStars = false, batch = 0;
 function rows() {
   const query = el('find').value.trim().toLowerCase(), box = el('rows');
   box.textContent = '';
+  const protocol = el('nodeProtocol').value;
+  const priority = n => results.get(n.id) > 0 ? results.get(n.id) : Infinity;
   for (const g of groups()) {
-    const nodes = state.nodes.filter(n => n.group === g.id && (!query || (n.name + ' ' + n.type).toLowerCase().includes(query)));
+    const nodes = state.nodes.filter(n => n.group === g.id && (!onlyStars || favorites.has(n.id)) &&
+      (!protocol || n.type.toLowerCase() === protocol) && (!query || (n.name + ' ' + n.type).toLowerCase().includes(query)));
+    if (el('nodeSort').value === 'latency') nodes.sort((a, b) => priority(a) - priority(b));
     if (!nodes.length) continue;
     const title = make('h3', g.name + ' · ' + nodes.length, box);
     if ('updated' in g) {
@@ -306,9 +478,26 @@ function rows() {
       b.onclick = () => run('import', { group: g.id });
     }
     for (const n of nodes) {
-      const row = make('div', undefined, box), name = make('span', n.name, row);
+      const row = make('div', undefined, box), star = make('button', undefined, row);
+      star.className = 'star';
+      icon(star, 'star');
+      star.setAttribute('aria-label', t('favorite') + ' · ' + n.name);
+      star.setAttribute('aria-pressed', String(favorites.has(n.id)));
+      star.onclick = () => {
+        if (favorites.has(n.id)) favorites.delete(n.id); else favorites.add(n.id);
+        const ids = new Set(state.nodes.map(item => item.id));
+        if (!remember('favorites', [...favorites].filter(id => ids.has(id)))) message(t('storageOff'), true);
+        if (onlyStars) rows(); else star.setAttribute('aria-pressed', String(favorites.has(n.id)));
+      };
+      const name = make('span', undefined, row);
       row.className = 'node';
+      make('span', n.name, name).className = 'name';
       make('small', n.type, name);
+      const v6 = probes6.get(n.id);
+      if (v6 != null) {
+        const badge = make('small', v6 ? 'IPv6' : 'IPv6 ?', name);
+        badge.title = t(v6 ? 'v6OK' : 'v6Bad'); badge.className = v6 ? 'pass' : 'danger';
+      }
       const button = (label, action, data) => {
         const b = make('button', label, row);
         b.onclick = action; b.disabled = busy || state.broken;
@@ -333,33 +522,107 @@ function rows() {
       paintResult(n.id);
     }
   }
-  show('empty', !box.childElementCount && !!query);
+  show('empty', !box.childElementCount && !!state.nodes.length);
   text('testAll', t(testing ? 'stopTest' : 'testAll'));
 }
 // One at a time, however many are pressed. Each test takes a second Xray.
 let queue = Promise.resolve();
 function testOne(id) {
+  if (results.get(id) === -1) return queue;
+  const started = session;
   results.set(id, -1); paintResult(id);
-  return (queue = queue.then(() => testNow(id)));
+  return (queue = queue.then(() => started === session && state && testNow(id, started)));
 }
-async function testNow(id) {
-  let ms = 0, error = '';
-  try { const r = await call('test', { id }); ms = r.ms || 0; error = r.error || ''; } catch (e) { error = 'service'; }
-  // A node that Xray refuses is as good as one that is down.
+async function testNow(id, started) {
+  let ms = 0, error = '', v6;
+  try {
+    const r = await call('test', { id, ipv6: true });
+    ms = r.ms || 0; error = r.error || ''; v6 = r.ipv6;
+  } catch { error = 'service'; }
+  if (!state || started !== session) return true;
   if (error && error !== 'core') results.delete(id); else results.set(id, ms);
-  paintResult(id);
+  probes6.set(id, v6);
+  if (tab === 'nodes') {
+    if (testing) paintResult(id); else rows();
+  }
   if (error && error !== 'core') message(complaint(error), true);
   return error && error !== 'core';
 }
 async function testAll() {
-  if (testing) { testing = false; rows(); return; }
+  const ticket = ++batch;
+  if (testing) { testing = false; rows(); show('testProgress', false); return; }
   message();
+  const list = [...document.querySelectorAll('[data-try]')].map(cell => cell.dataset.try);
+  if (!list.length) return;
   testing = true; rows();
-  for (const cell of [...document.querySelectorAll('[data-try]')]) if (!testing || await testOne(cell.dataset.try)) break;
+  let done = 0;
+  const progress = () => notify('testProgress', t('progress') + '  ' + done + ' / ' + list.length);
+  progress();
+  for (const id of list) {
+    const stop = await testOne(id);
+    if (!testing || ticket !== batch || !state) return;
+    done++; progress();
+    if (stop) break;
+  }
   testing = false;
   rows();
 }
 
+// Rolling charts use only samples from this open page.
+const charts = new Map();
+function chart(id, value, max) {
+  if (!document.createElementNS) return;
+  const graph = el(id);
+  const last = charts.get(id), now = Date.now();
+  if (last && now - last.at < 1250 && value != null) return;
+  const points = !last || now - last.at > 12000 || value == null ? [] : last.points;
+  graph.textContent = '';
+  if (value == null) { charts.delete(id); return; }
+  points.push(value);
+  if (points.length > 60) points.shift();
+  charts.set(id, { points, at: now });
+  const scale = max || Math.max(...points, 1);
+  const line = points.map((v, i) => (220 * i / Math.max(points.length - 1, 1)).toFixed(1) + ' ' +
+    (28 - 24 * Math.min(v, scale) / scale).toFixed(1));
+  if (points.length === 1) line.push('220 ' + line[0].split(' ')[1]);
+  const d = 'M' + line.join(' L');
+  svg(graph, 'path', { d: d + ' V32 H0Z', fill: 'currentColor', opacity: '.10' });
+  svg(graph, 'path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
+}
+let guide = !pref('guided', false), latency = null, latencyTimer;
+function steps() {
+  const ok = [state.nodes.length > 0, !!state.options.selected, latency != null, state.devices.some(d => d.online)];
+  show('wizard', guide && (!ok[3] || !ok[1]) || forceGuide);
+  all('#steps li', (li, i) => li.classList.toggle('done', ok[i]));
+  text('stepHint', t(!ok[0] ? 'guideAdd' : !ok[1] ? 'guidePick' : state.status !== 'running' ? 'guideEnable' :
+    !ok[2] ? 'guideTest' : 'guideClient'));
+}
+let forceGuide = false;
+function recordLatency(ms) {
+  clearTimeout(latencyTimer);
+  latency = ms || null;
+  text('delay', latency ? latency + ' ms' : '—');
+  if (latency) latencyTimer = setTimeout(() => { notify('ms'); recordLatency(null); }, 60000);
+  if (state) steps();
+}
+function invalidateExtras() {
+  recordLatency(null);
+  for (const name of ['routeResult', 'exitResult', 'auditResult']) notify(name);
+  charts.clear();
+}
+function metrics() {
+  text('host', state.net ? [state.net.dev, state.net.addr].filter(Boolean).join('  ·  ') : '');
+  const clients = state.devices.filter(d => d.online);
+  text('clientTotal', clients.length);
+  for (const [i, id] of ['rx', 'tx'].entries()) {
+    const rate = clients.reduce((sum, d) => sum + d.rate[i], 0);
+    const [amount, unit] = size(rate).split(' ');
+    text(id, amount);
+    make('small', unit + '/s', el(id));
+    if (tab === 'general') chart(id + 'Graph', rate);
+  }
+  steps();
+}
 function lan6Status() {
   if (state.status !== 'running') return t(state.blocked ? 'ipv6Held' : 'inactive');
   if (state.options.ipv6 === 'direct') return t('ipv6Direct');
@@ -378,6 +641,10 @@ function overview() {
   text('statusDetail', state.detail); show('statusDetail', !!state.detail && !running);
   const failed = state.enabled && !['running', 'starting', 'waiting', 'off', 'ownGateway'].includes(state.status);
   text('failNote', failed ? t(state.blocked ? 'blockedNow' : 'directNow') : ''); show('failNote', failed);
+  metrics();
+  show('welcome', !o.selected);
+  show('inactiveRules', !running);
+  text('inactiveRules', running ? '' : t(state.blocked ? 'setupHeld' : 'setupOff'));
   show('statusInfo', !!o.selected);
   text('nodeLabel', t(running ? 'active' : 'savedNode'));
   const standby = nodeOf(state.standby);
@@ -407,7 +674,7 @@ const size = n => {
 const both = (pair, per = '') => '↓ ' + size(pair[0]) + per + ' ↑ ' + size(pair[1]) + per;
 // Rows stay in place, so that a list that is open does not close with every look.
 const deviceRows = new Map();
-let checked = null, checkTimer;
+let checked = null, checkTimer, audited;
 function clearCheck() {
   clearTimeout(checkTimer);
   checked = null;
@@ -440,6 +707,7 @@ function deviceRow(mac) {
   const row = make('div'), parts = { row };
   row.className = 'device';
   const head = make('div', undefined, row);
+  parts.icon = make('i', undefined, head);
   parts.name = make('strong', undefined, head);
   parts.rename = make('button', t('deviceRename'), head);
   parts.forget = make('button', t('deviceForget'), head);
@@ -461,10 +729,27 @@ function deviceRow(mac) {
 function deviceList() {
   const box = el('deviceRows');
   for (const [mac, parts] of deviceRows) if (!state.devices.some(d => d.mac === mac)) { parts.row.remove(); deviceRows.delete(mac); }
-  state.devices.forEach((d, i) => {
+  const sort = el('deviceSort').value, filter = el('deviceFilter').value;
+  const needle = el('deviceFind').value.trim().toLowerCase();
+  let visible = 0;
+  const list = [...state.devices];
+  if (sort) {
+    const amount = d => d[sort][0] + d[sort][1];
+    list.sort((a, b) => amount(b) - amount(a));
+  }
+  list.forEach((d, i) => {
     if (!deviceRows.has(d.mac)) deviceRows.set(d.mac, deviceRow(d.mac));
     const p = deviceRows.get(d.mac);
-    if (box.children[i] !== p.row) box.insertBefore(p.row, box.children[i] || null);
+    if (box.children[i] !== p.row && !box.contains?.(document.activeElement)) box.insertBefore(p.row, box.children[i] || null);
+    const description = [d.name, d.host, d.ip, d.mac].join(' ').toLowerCase();
+    const issue = d.ipv6 === 'failed' || checked?.devices[d.mac] === 'around';
+    p.row.hidden = !description.includes(needle) || (filter === 'online' && !d.online) || (filter === 'alert' && !issue);
+    if (!p.row.hidden) visible++;
+    const kind = /phone|android|pixel|手机|手機|ipad|平板/.test(description) ? 'phone'
+      : /tv|电视|電視/.test(description) ? 'tv' : /desktop|laptop|book|电脑|電腦/.test(description) ? 'desktop' : 'screen';
+    if (kind !== p.icon.dataset.kind) {
+      p.icon.textContent = ''; p.icon.dataset.kind = kind; icon(p.icon, kind);
+    }
     p.name.textContent = d.name || d.host || d.ip || d.mac;
     p.where.textContent = [d.online ? '' : t('deviceAway'), d.ip, d.mac].filter(Boolean).join(' · ');
     // Arrival at the Pi does not mean a packet was allowed through or proxied.
@@ -482,6 +767,7 @@ function deviceList() {
     p.mode.setAttribute('aria-label', p.name.textContent);
     if (document.activeElement !== p.mode) p.mode.value = d.mode;
   });
+  show('noDevices', !visible && !!state.devices.length);
 }
 function dhcp(sync) {
   const d = state.dhcp;
@@ -499,6 +785,7 @@ function devices() {
   text('exampleIP', net ? t('exampleIP').replace('%s', net.addr.split('.').slice(0, 3).join('.')) : '—');
   text('mask', mask + (net ? ' (/' + net.prefix + ')' : ''));
   text('gatewayIP', net ? net.addr : '—'); text('dnsIP', net ? net.addr : '—');
+  if (audited && audited !== checkContext()) { audited = null; notify('auditResult'); }
   if (checked && (checked.until <= Date.now() || checked.context !== checkContext())) clearCheck();
   const running = state.status === 'running';
   text('lan6Status', lan6Status());
@@ -518,6 +805,10 @@ function health(h) {
   text('board', board.model || t('unknown'));
   text('architecture', (board.machine || t('unknown')) + ' · ' + (board.pageSize ? board.pageSize / 1024 + ' KiB' : t('unknown')));
   text('instructions', 'AES ' + yesNo(board.aes) + ' · PMULL ' + yesNo(board.pmull));
+  const ram = h.memory[1] ? Math.round(100 * h.memory[0] / h.memory[1]) : null;
+  text('ram', ram == null ? '—' : ram + '%');
+  text('uptime', h.uptime == null ? '—' : Math.floor(h.uptime / 86400) + 'd ' + Math.floor(h.uptime / 3600 % 24) + 'h ' + Math.floor(h.uptime / 60 % 60) + 'm');
+  chart('cpuGraph', h.cpu, 100); chart('ramGraph', ram, 100); chart('heatGraph', h.temperature, 100);
   text('cpu', h.cpu === null ? '…' : h.cpu + '%');
   text('memory', mb(h.memory[0]) + ' / ' + mb(h.memory[1]) + (h.xray ? '\nXray ' + mb(h.xray) + ' · QforPi ' + mb(h.self) : ''));
   text('heat', h.temperature === null ? t('unknown') : h.temperature + ' °C');
@@ -545,26 +836,38 @@ function versions() {
 
 function paint(next, action) {
   if (!next.options || !Array.isArray(next.groups) || !Array.isArray(next.nodes)) throw Error('service');
-  const prior = state?.status;
-  if (next.status !== 'starting' || next.options.selected !== switchTarget) switchTarget = '';
-  state = next;
-  const sync = ['init', 'apply', 'start', 'restore'].includes(action);
-  // Updating the rules saves their addresses, and nothing else.
-  for (const k of sync ? inputs : ['geo', 'resetGeo'].includes(action) ? ['geositeURL', 'geoipURL'] : []) {
-    const n = el(k);
-    n[n.type === 'checkbox' ? 'checked' : 'value'] = next.options[k];
+  // An accepted stop may return before the forwarding loop has drained.
+  if (next.enabled === false && ['running', 'starting', 'waiting'].includes(next.status)) {
+    next = { ...next, status: 'stopping', standby: '', detail: '' };
   }
+  const nodesChanged = action !== 'refresh' || nodeContext(state) !== nodeContext(next);
+  const ended = state?.rollback && !next.rollback;
+  const changed = probeContext(state) !== probeContext(next);
+  if (action === 'init' || changed) { clearProbes(); feedback(); }
+  disconnected = false;
+  lastSeen = Date.now() / 1000;
+  notify('connection');
+  if (next.status !== 'starting' || next.options.selected !== switchTarget) switchTarget = '';
+  mergeOptions(next, action);
+  state = next;
+  show('rollbackBar', !!next.rollback);
+  deadline = Date.now() + (next.rollback?.seconds || 0) * 1000;
+  countdown();
   if (action === 'init') {
     el('custom').open = !!(next.options.direct || next.options.proxy);
     el('ownRules').open = !!(next.options.geositeURL || next.options.geoipURL);
     el('setup').open = !next.devices.length;
   }
-  const picker = el('group'), keep = next.group || picker.value || groupOf(next.options.selected) || 'manual';
-  picker.textContent = '';
-  for (const g of groups()) if (g.id !== 'snapshot') picker.add(new Option(g.name, g.id));
-  picker.value = [...picker.options].some(o => o.value === keep) ? keep : 'manual';
+  if (nodesChanged) {
+    const picker = el('group'), keep = next.group || picker.value || groupOf(next.options.selected) || 'manual';
+    picker.textContent = '';
+    for (const g of groups()) if (g.id !== 'snapshot') picker.add(new Option(g.name, g.id));
+    picker.value = [...picker.options].some(o => o.value === keep) ? keep : 'manual';
+  }
   overview(); devices(); dhcp(['init', 'dhcp', 'restore'].includes(action)); versions();
-  if (tab === 'nodes' && !el('list').hidden && (action === 'refresh' || (action === 'poll' && prior !== next.status))) rows();
+  if (tab === 'nodes' && !adding && nodesChanged && action === 'refresh') {
+    show('list', !!next.nodes.length); rows();
+  }
   text('geoState', next.geo.from ? t('ownFiles') + ' · ' + next.geo.from : 'MetaCubeX · ' + t(next.customGeo ? 'downloaded' : 'builtin'));
   for (const [count, id] of [['sites', 'site'], ['ips', 'ip']]) text(id + 'Ver', (next.geo[count] ? next.geo[count] + ' ' + t('categories') + ' · ' : '') + (next.geo[id] || '—'));
   text('geoTime', when(next.geo.updated));
@@ -583,11 +886,17 @@ function paint(next, action) {
   if (action === 'restore') message([t('restored'), ...next.notes.map(([key, value]) => complaint(key, value))].join('\n'), next.notes.length > 0);
   if (['apply', 'start', 'stop', 'use'].includes(action)) {
     notify('ms'); notify('dnsMs'); pending = false;
-    if (action === 'stop') feedback();
+    if (action === 'stop' || next.rollback) feedback();
     else if (action !== 'use') {
       pending = ['starting', 'waiting'].includes(next.status);
-      feedback(t(pending ? 'reloading' : on() ? 'applied' : 'savedOnly'), pending ? 'pending' : '');
+      const failed = !on() && next.enabled;
+      feedback(t(pending ? 'reloading' : failed ? 'notApplied' : on() ? 'applied' : 'savedOnly'), pending ? 'pending' : failed ? 'warn' : '');
     }
+  }
+  if (ended) {
+    pending = false;
+    const key = action === 'confirmSettings' ? 'settingsKept' : ['revertSettings', 'stop'].includes(action) ? 'settingsReverted' : 'trialEnded';
+    message(t(key));
   }
   if (pending && !['waiting', 'starting'].includes(next.status)) {
     pending = false;
@@ -597,29 +906,44 @@ function paint(next, action) {
 }
 function schedule() {
   clearTimeout(timer);
-  const soon = ['waiting', 'starting'].includes(state.status) && attempts++ < 65;
-  timer = setTimeout(() => soon ? run('poll') : refresh(), soon ? 1500 : ['devices', 'system'].includes(tab) ? 3000 : 10000);
+  if (!state) return;
+  const soon = !disconnected && ['waiting', 'starting', 'stopping'].includes(state.status) && attempts++ < 65;
+  const live = disconnected || state.rollback || ['general', 'devices', 'system'].includes(tab);
+  timer = setTimeout(refresh, soon ? 1500 : live ? 3000 : 10000);
 }
-// Devices, a standby node or a failure can turn up at any time. Unsaved fields stay.
+// A poll issued before a click must not change the page after that click, even
+// when the operation has already completed and the controls are active again.
 async function refresh() {
-  if (busy || document.hidden) return schedule();
+  if (!state || busy) return;
+  if (document.hidden) return schedule();
+  const ticket = ++pollNumber;
   try {
-    const next = await call('state', { watch: tab === 'devices' });
-    if (!busy) { attempts = 0; paint(next, 'refresh'); lock(false); }
-    if (tab === 'system') health(await call('health'));
-  } catch (e) { if (e.message === 'login') return; }
-  schedule();
+    const next = await call('state', { watch: tab === 'general' || tab === 'devices' });
+    if (ticket !== pollNumber) return;
+    if (!['starting', 'waiting'].includes(next.status)) attempts = 0;
+    paint(next, 'refresh'); lock(false);
+    if (tab === 'system') {
+      const h = await call('health');
+      if (ticket === pollNumber && tab === 'system') health(h);
+    }
+  } catch (e) {
+    if (e.message !== 'login' && ticket === pollNumber) lostConnection();
+  }
+  if (ticket === pollNumber) schedule();
 }
 
 async function run(action, extra = {}) {
   if (busy) return;
   clearTimeout(timer);
-  if (action !== 'poll') { attempts = 0; message(); }
+  attempts = 0; message();
   const result = action === 'check' ? 'ms' : action === 'dnsCheck' ? 'dnsMs' : '';
   const applying = action === 'apply' || action === 'start';
+  if (applying || ['geo', 'resetGeo'].includes(action)) extra.revision = state.optionsRevision;
+  if (applying) extra.guard = true;
   if (action === 'use') switchTarget = extra.id;
   const failed = (key, value) => {
     if (action === 'use') switchTarget = '';
+    if (action === 'check') recordLatency(null);
     const words = complaint(key, value);
     if (result) notify(result, words, 'warn'); else if (applying) feedback(words, 'warn'); else message(words, true);
   };
@@ -630,10 +954,14 @@ async function run(action, extra = {}) {
   let out = false;
   try {
     if (action === 'subscription') { await loadSource(extra.group); return; }
-    const next = await call(action === 'init' || action === 'poll' ? 'state' : action, extra);
-    if (next.error) { failed(next.error, next.value); return; }
+    const next = await call(action, extra);
+    if (next.error) {
+      if (['conflict', 'rollbackPending', 'rollbackNotReady'].includes(next.error)) paint(await call('state'), 'refresh');
+      failed(next.error, next.value);
+      return;
+    }
     if (action === 'dnsCheck') { notify('dnsMs', t('dnsOK') + ' · ' + next.ms + ' ms\nwww.google.com → ' + next.address + ' · ' + t('answers') + ' ' + next.count); return; }
-    if (action === 'check') { notify('ms', t('googleOK') + ' · HTTP ' + next.http + ' · ' + next.tls + '\n' + t('elapsed') + ' ' + next.ms + ' ms · ' + t('googleHelp')); return; }
+    if (action === 'check') { recordLatency(next.ms); notify('ms', t('googleOK') + ' · HTTP ' + next.http + ' · ' + next.tls + '\n' + t('elapsed') + ' ' + next.ms + ' ms · ' + t('googleHelp')); return; }
     if (action === 'detail') { editor(next.node, next.manual, next.trusted); return; }
     if (action === 'trust') { await call('detail', extra).then(r => editor(r.node, r.manual, r.trusted)); message(t('trusted')); return; }
     if (action === 'report') {
@@ -642,17 +970,17 @@ async function run(action, extra = {}) {
       return;
     }
     paint(next, action);
-    if (tab === 'nodes' && !['poll', 'detail'].includes(action)) await loadSource(library());
+    if (tab === 'nodes' && !['confirmSettings', 'revertSettings'].includes(action)) await loadSource(library());
   } catch (e) {
     if (e.message === 'login') { out = true; return; }
-    if (!state) { setTimeout(() => run(action, extra), 3000); out = true; return; }
+    if (!state) { out = true; return; }
+    lostConnection();
     failed('service');
   } finally {
     if (!out && state) {
       el('enabled').checked = on() || state.enabled;
       devices(); el('dhcpOn').checked = state.dhcp.on;
-      if (action === 'init' && upgrading(state.upgrade)) followUpgrade(state.upgrade);
-      else { lock(false); schedule(); }
+      lock(false); schedule();
     }
   }
 }
@@ -713,9 +1041,13 @@ el('passwordForm').onsubmit = async e => {
   el('message').scrollIntoView({ block: 'nearest' });
 };
 function locked() {
-  clearCheck();
-  clearTimeout(timer);
-  state = null; busy = false;
+  ++session; ++pollNumber;
+  clearProbes();
+  clearTimeout(timer); clearTimeout(rollbackTimer);
+  conflicts.clear(); results.clear(); probes6.clear(); ++batch;
+  state = null; busy = pending = disconnected = testing = false;
+  switchTarget = '';
+  clearSource(); closeEditor();
   show('app', false); show('login', true);
   el('password').focus();
 }
@@ -736,6 +1068,24 @@ for (const k of ['nodesEvery', 'geoEvery']) for (const [days, key] of [[0, 'neve
 for (let h = 0; h < 24; h++) el('hour').add(new Option(String(h).padStart(2, '0') + ':00', h));
 for (const [id, name] of Object.entries(PROTOCOLS)) el('nodeType').add(new Option(name, id));
 for (const k of inputs) el(k).oninput = () => { message(); feedback(); lock(false); };
+el('undo').onclick = () => {
+  for (const k of inputs) writeInput(k, state.options[k]);
+  feedback(); lock(false);
+};
+el('reloadSettings').onclick = () => {
+  for (const k of conflicts) writeInput(k, state.options[k]);
+  feedback(); lock(false);
+};
+el('keepChanges').onclick = () => { conflicts.clear(); feedback(); lock(false); };
+for (const key of ['confirmSettings', 'revertSettings']) el(key).onclick = () => {
+  if (state?.rollback) return run(key, { id: state.rollback.id });
+};
+window.addEventListener('beforeunload', e => {
+  if (state && edits().length) { e.preventDefault(); e.returnValue = true; }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state && !busy) { clearTimeout(timer); refresh(); }
+});
 el('direct').placeholder = 'example.cn\ngeosite:apple-cn\ngeoip:cn';
 el('proxy').placeholder = 'example.org\ngeosite:netflix\ngeoip:telegram';
 el('find').placeholder = t('find'); el('find').setAttribute('aria-label', t('find'));
@@ -760,6 +1110,33 @@ el('back').onclick = () => { closeEditor(); openGroup(); };
 el('change').onclick = () => document.querySelector('[data-tab=nodes]').click();
 el('deviceCount').onclick = () => switchTo('devices');
 el('find').oninput = () => rows();
+for (const name of Object.values(PROTOCOLS)) el('nodeProtocol').add(new Option(name, name === 'SOCKS5' ? 'socks' : name.toLowerCase()));
+el('nodeProtocol').onchange = el('nodeSort').onchange = rows;
+el('stars').onclick = () => {
+  onlyStars = !onlyStars;
+  el('stars').setAttribute('aria-pressed', String(onlyStars));
+  rows();
+};
+el('deviceFind').placeholder = t('deviceSearch');
+el('deviceFind').oninput = el('deviceSort').onchange = el('deviceFilter').onchange = deviceList;
+for (const [id, key] of Object.entries({ nodeProtocol: 'protocol', nodeSort: 'byPing', deviceFind: 'deviceSearch',
+  deviceSort: 'byRate', deviceFilter: 'deviceAll', routeTarget: 'routeTest' })) el(id).setAttribute('aria-label', t(key));
+el('dismiss').onclick = () => { guide = forceGuide = false; remember('guided', true); steps(); };
+el('showGuide').onclick = () => { forceGuide = true; steps(); el('wizard').scrollIntoView({ block: 'nearest' }); };
+el('firstAdd').onclick = () => el('goImport').click();
+el('firstPick').onclick = el('nodeName').onclick = () => el('change').click();
+el('firstTest').onclick = () => {
+  if (state.status === 'running') return run('check');
+  if (!state.options.selected) return el('change').click();
+  el('enabled').focus();
+  message(t('guideEnable'));
+};
+el('firstDevice').onclick = () => {
+  switchTo('devices');
+  el('setup').open = true;
+  el('setup').scrollIntoView({ block: 'center' });
+};
+el('checkPaths').onclick = () => { switchTo('devices'); el('ipv6Check').focus(); };
 el('testAll').onclick = () => testAll();
 el('saveNode').onclick = () => {
   const keys = nodeFields(draft), node = { type: draft.type };
@@ -788,7 +1165,14 @@ el('quick').onclick = () => run('import', { group: groupID() });
 el('update').onclick = () => run('geo', { options: { geositeURL: el('geositeURL').value.trim(), geoipURL: el('geoipURL').value.trim() } });
 el('reset').onclick = () => run('resetGeo');
 el('test').onclick = () => run('check');
-el('enabled').onchange = () => el('enabled').checked ? run('start', { options: getOpts() }) : run('stop');
+el('enabled').onchange = () => {
+  if (!el('enabled').checked) return run('stop');
+  if (edits().length && !confirm(t('applyOnStart'))) {
+    el('enabled').checked = false;
+    return;
+  }
+  return run('start', { options: getOpts() });
+};
 el('apply').onclick = () => run('apply', { options: getOpts() });
 el('dnsCheck').onclick = () => run('dnsCheck');
 el('report').onclick = () => run('report');
@@ -832,16 +1216,69 @@ el('backupFile').onchange = async () => {
   else if (confirm(t('restoreConfirm'))) run('restore', { data });
 };
 
-async function begin() {
+// Keep observations separate from predictions. Never test public exits on load.
+async function diagnose(action, id, extra, describe) {
+  if (busy || disconnected) return;
+  const started = session;
+  clearTimeout(timer); lock(true);
+  notify(id, t('testing'), 'pending');
   try {
-    const first = await call('state');
+    const r = await call(action, extra);
+    if (r.error) notify(id, complaint(r.error, r.value), 'warn');
+    else {
+      if (action === 'dnsAudit') audited = checkContext();
+      const [lines, warn] = describe(r);
+      lines.push(t('sampleTime') + ' · ' + new Date().toLocaleTimeString());
+      notify(id, lines.filter(Boolean).join('\n'), warn ? 'warn' : '');
+    }
+  } catch (err) {
+    if (err.message !== 'login') notify(id, t('service'), 'warn');
+  } finally {
+    if (state && session === started) { lock(false); schedule(); }
+  }
+}
+el('routeTarget').oninput = () => notify('routeResult');
+el('routeForm').onsubmit = e => {
+  e.preventDefault();
+  const target = el('routeTarget').value.trim();
+  return diagnose('routeTest', 'routeResult', { target }, r => [
+    [target + ' → ' + t(r.route), r.rule || (r.route === 'unknown' ? '' : t('defaultRule')), r.approximate && t('partialRule')],
+    r.route === 'unknown' || r.approximate,
+  ]);
+};
+el('exitCheck').onclick = () => {
+  if (!confirm(t('ipConsent'))) return;
+  return diagnose('exitCheck', 'exitResult', { consent: true }, r => [
+    ['direct4', 'direct6', 'proxy4', 'proxy6'].map(k => t(k.slice(0, -1)) + ' IPv' + k.slice(-1) + ' · ' + (r[k] || t('ipUnavailable'))),
+    !Object.values(r).some(Boolean),
+  ]);
+};
+el('dnsAudit').onclick = () => diagnose('dnsAudit', 'auditResult', {}, r => [[
+  'www.google.com · ' + (r.ok ? t('dnsOK') + ' · ' + r.ms + ' ms' : t('dnsFail')),
+  t('expectedDNS') + ' · ' + t(r.route) + ' ' + r.server,
+  r.ownDNS && t('ownFilter'), r.bypass && t('bypassCount').replace('%s', r.bypass),
+  r.rival && t('ipv6Rival'),
+  t(r.rdnss == null ? 'dnsUnknown' : r.rdnss ? 'dnsOther' : 'dnsNotSeen').replace('%s', r.rdnss),
+], !r.ok || r.rival || r.rdnss || r.bypass]);
+
+async function begin() {
+  const ticket = ++pollNumber;
+  try {
+    const first = await call('state', { watch: true });
+    if (ticket !== pollNumber) return;
     document.documentElement.dataset.version = first.version;
     show('login', false); show('app', true);
     state = first;
     paint(first, 'init');
-    switchTo('general');
+    switchTo('general', true);
     if (upgrading(first.upgrade)) followUpgrade(first.upgrade); else { lock(false); schedule(); }
-  } catch (e) { if (e.message !== 'login') setTimeout(begin, 3000); }
+  } catch (e) {
+    if (e.message !== 'login' && ticket === pollNumber) {
+      show('login', true); show('app', false);
+      text('loginError', t('service')); show('loginError', true);
+      clearTimeout(timer); timer = setTimeout(begin, 3000);
+    }
+  }
 }
 begin();
 })();

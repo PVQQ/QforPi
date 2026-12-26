@@ -2,11 +2,28 @@
 
 [Home](../README.en.md) · [简体中文](routing.md)
 
-Start with the defaults. To make changes, choose your settings on **General** or **Network & rules** and select **Apply**. Set individual device rules on **Devices**.
+Start with the defaults. Choose global routing on **Overview**, manage DNS, IPv6, UDP, rule files and update schedules on **Network**, and set individual policies on **Devices**.
+
+## Applying and reverting changes
+
+**Overview** and **Network** share one draft. The bar at the bottom counts edits across both tabs. Select **Undo** to discard those edits or **Apply** to submit them together. Switching tabs keeps the draft. Closing the page may lose it. Turning on the proxy with unsaved edits prompts you to apply them as part of startup.
+
+**When the 90-second countdown appears, verify access from a device using the Pi.** Try one site that should connect directly and one that should use the node. Once the proxy is running and both paths work as expected, select **Keep settings**. Select **Revert now** to go back. The Pi restores the previous settings when time runs out, even if the page closes or loses its connection.
+
+| Action | When it is saved |
+| --- | --- |
+| With the proxy enabled, including while starting or waiting for a route, use **Apply** to change routing, DNS, IPv6, UDP, QUIC or the failure policy | The whole submission is a trial until confirmed. |
+| Change only startup, failover, download preferences, update schedules or rule file URLs | Saved immediately. |
+| Save with the proxy off or turn it on from the off state, including first use | Saved immediately without a countdown. |
+| Switch nodes manually with **Use**, change a device policy or DHCP, update rule files or restore a backup | Each has its own controls outside this trial. |
+
+During a trial, confirm or revert before making further changes. Downloading a backup returns the last committed configuration. Restarting the service or rebooting the Pi drops unconfirmed changes. Turning the proxy off restores the previous settings and leaves the proxy off.
+
+**Editing from another device** updates untouched fields here. If both screens change the same field, the page lists the conflicts. **Use saved values** updates only those fields. **Keep my edits** preserves your draft for review before you select **Apply**. The Pi rejects a submission if settings changed again just before it arrived. Review the updated values and retry.
 
 ## Routing modes
 
-Choose a mode under **General → Routing**.
+Choose a mode under **Overview → Routing**.
 
 | Mode | Behavior |
 | --- | --- |
@@ -30,6 +47,14 @@ See the MetaCubeX [Geosite](https://github.com/MetaCubeX/meta-rules-dat/tree/met
 
 In **Bypass mainland China**, the kernel can forward mainland IP traffic directly to save CPU. With a domain or Geosite entry in **Always proxied**, an IP address alone is insufficient to make that decision. Xray must handle mainland traffic too, and the **Allow QUIC** setting applies to it. IP addresses and ranges alone keep kernel forwarding available.
 
+### Route preview
+
+Under **Network → Route preview**, enter a single domain, IPv4 or IPv6 address and select **Check**. For example, try `example.org`, then test an IP separately. Omit schemes, paths and ports.
+
+The Pi searches the submitted rules and local GEO files. It ignores unsaved edits, makes no connection to the target and skips DNS resolution. A domain checks domain rules and an IP checks address rules. Unmatched destinations use the default rule.
+
+Regular expressions or missing categories can lead to a warning or an unknown result. Device policies, the actual resolved IP, a domain from the connection or node-server exceptions can change the path. To verify an exit, test on the client itself and see [Exit addresses and DNS](troubleshooting.en.md#exit-addresses-and-dns).
+
 ## Per-device rules
 
 Changes on **Devices** apply to new connections immediately.
@@ -46,7 +71,7 @@ In **Custom** mode with direct access as the fallback, an **Always proxy** devic
 
 While the proxy runs, QforPi handles ordinary DNS queries that pass through the Pi on TCP or UDP port 53, except for **Always direct** devices. If you enter the main router as DNS, requests can reach it directly on the LAN. Browser Secure DNS and phone Private DNS can also bypass QforPi and affect domain-based routing.
 
-| **Network & rules → DNS** | Who contacts this server | Default |
+| **Network → DNS** | Who contacts this server | Default |
 | --- | --- | --- |
 | Direct DNS (`local`) | The Pi looks up direct domains and the hostnames of node servers. | `223.5.5.5` |
 | Proxy DNS (`remote`) | Lookups for proxied domains go through the node. | `1.1.1.1` |
@@ -59,6 +84,8 @@ Both fields accept one IPv4 or IPv6 address, such as `2606:4700:4700::1111`. Ent
 - If the startup probe finds that the node cannot forward UDP DNS, QforPi switches to TCP. If lookups slow down later, try **Proxy DNS over TCP only**.
 - With an active IPv6 Proxy DNS server, [automatic failover](nodes.en.md#automatic-failover) requires a successful DNS query over TCP to that specific server. This applies regardless of LAN IPv6 mode or the policy for proxied names. Even an A-only lookup needs a working path to that server.
 - With the proxy off or a device set to **Always direct**, queries sent to the Pi's IPv4 address go to Direct DNS unless the Pi runs its own DNS service. If Direct DNS is an IPv6 address, QforPi uses the main router's IPv4 DNS instead. Make sure the router answers DNS queries.
+
+**Network → DNS → Advanced settings** contains **Proxy DNS over TCP only**, **Connect by the domain name** and **Keep the DNS server of this Pi**. The first option appears when UDP proxying is enabled.
 
 If a device has fixed DNS settings and gets incorrect addresses, try **Connect by the domain name**. QforPi uses the name from the TLS handshake to connect. This affects all devices handled by the proxy. Leave it off if one runs its own REALITY client.
 
@@ -84,7 +111,7 @@ If the LAN loses its IPv6 default route or usable address, QforPi allows about a
 
 By default QforPi intercepts DNS ahead of the local filtering service. To keep using that service, do the following.
 
-1. Under **Network & rules**, turn on **Keep the DNS server of this Pi** and apply the change. This option appears when QforPi detects a DNS server on the Pi.
+1. Under **Network → DNS → Advanced settings**, turn on **Keep the DNS server of this Pi** and apply the change. This option appears when QforPi detects a DNS server on the Pi.
 2. Set the only upstream in Pi-hole to `192.168.1.5#19532`. In AdGuard Home, use `192.168.1.5:19532`. Substitute your Pi's address, even if the service runs in Docker.
 3. Keep the Pi's address as the DNS server on each device.
 
@@ -112,10 +139,10 @@ If the node fails its IPv6 check, QforPi rejects managed IPv6 connections that r
 
 ### Check IPv6 and DNS
 
-Visit a public site from the device, then select **Devices → Check IPv6 and DNS**. Read each part separately.
+Visit a public site from the device, then select **Devices → Check IPv6 and DNS**. The shortcut with the same name under **Overview → Current network** takes you to **Devices**. Select the button there to start the check. Read each part separately.
 
 - **Recent traffic** indicates whether the Pi saw IPv6 traffic from this device in the last 15 minutes. A sent advertisement only confirms that the Pi notified the device.
-- **The current check** looks for a test reply through the Pi. This result expires after one minute. A reply only to the local test may mean the device chose another router or a firewall blocked the other test. No reply leaves the result unknown. Windows Firewall can affect these results.
+- **The current check** looks for a test reply through the Pi. This result expires after one minute. If an IPv6 address is missing, the Pi tries to discover it once more. A reply only to the local test may mean the device chose another router or a firewall blocked the other test. No reply leaves the result unknown. Windows Firewall can affect these results.
 - **Routing and DNS** checks for high-preference IPv6 default routes seen by the Pi and listens for DNS servers in router advertisements (RDNSS) for about two seconds. Repeated checks within 30 seconds listen passively. Another advertised DNS server may or may not be used by the client. With no valid advertisement, the result is unknown. Even when none of the observed advertisements lists another DNS server, DHCPv6, manual DNS and encrypted DNS remain possible.
 
 If the results disagree with what you see on the device, verify the IPv6 exit address on a proxied site. Then [check route preference, RA Guard and DNS](troubleshooting.en.md#traffic-bypasses-the-proxy).
@@ -130,7 +157,7 @@ If the proxy cannot start, for example because of a bad configuration or damaged
 
 ### Blocking direct fallback
 
-Choose a policy under **General → When the proxy cannot run**.
+Choose a policy under **Overview → When the proxy cannot run**.
 
 | Setting | Proxy fails to start or Xray crashes repeatedly | QforPi service itself crashes |
 | --- | --- | --- |

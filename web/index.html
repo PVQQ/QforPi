@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>QforPi</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -19,36 +19,70 @@
  <p data-t="forgot"></p>
 </form>
 <main class="app" id="app" hidden>
- <header><h1>QforPi</h1><span id="version"></span><button id="logout" data-t="logout"></button></header>
- <aside id="upgradeInfo" role="status" hidden></aside>
- <div class="panel">
+ <header>
+  <div class="brand"><img alt="" src="/icon.svg" width="34" height="34">QforPi<span id="version"></span></div>
   <nav aria-label="QforPi">
-   <button data-tab="general" data-t="general"></button><button data-tab="nodes" data-t="node"></button><button data-tab="network" data-t="network"></button><button data-tab="devices" data-t="devices"></button><button data-tab="system" data-t="system"></button>
+   <button data-tab="general"><i data-icon="home"></i><span data-t="general"></span></button>
+   <button data-tab="nodes"><i data-icon="globe"></i><span data-t="node"></span></button>
+   <button data-tab="network"><i data-icon="route"></i><span data-t="network"></span></button>
+   <button data-tab="devices"><i data-icon="screen"></i><span data-t="devices"></span></button>
+   <button data-tab="system"><i data-icon="sliders"></i><span data-t="system"></span></button>
   </nav>
+  <div class="preferences">
+   <label><i data-icon="language"></i><select id="language" aria-label="Language / 语言"><option value="auto" data-t="languageAuto"></option><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option></select></label>
+   <label><i data-icon="moon"></i><select id="theme"><option value="auto" data-t="themeAuto"></option><option value="light" data-t="themeLight"></option><option value="dark" data-t="themeDark"></option></select></label>
+   <button id="logout"><i data-icon="logout"></i><span data-t="logout"></span></button>
+  </div>
+ </header>
+ <div class="panel">
+  <div class="title"><h1 id="pageName"></h1><span id="host"></span></div>
+  <aside id="upgradeInfo" role="status" hidden></aside>
+  <aside id="connection" class="warn" role="status" hidden></aside>
+  <aside id="rollbackBar" role="status" hidden>
+   <strong id="rollbackText"></strong>
+   <div class="links"><button id="revertSettings" data-t="revertSettings"></button><button class="primary" id="confirmSettings" data-t="confirmSettings"></button></div>
+  </aside>
   <div class="content">
    <div id="nodeNotice" role="status" aria-atomic="true" hidden><span id="nodePhase"></span><strong id="nodeTarget" dir="auto"></strong></div>
    <aside id="message" role="status" hidden></aside>
 
    <section id="general">
-    <div class="overview">
-     <div class="headline"><strong id="status" role="status"></strong><button id="test" data-t="test"></button></div>
+    <div class="hero">
+     <svg class="signal" viewBox="0 0 600 220" aria-hidden="true" preserveAspectRatio="none">
+      <defs><linearGradient id="silk"><stop stop-color="#99bbff" stop-opacity="0"/><stop offset=".55" stop-color="#80daff"/><stop offset="1" stop-color="#b5ffea"/></linearGradient></defs>
+      <g id="waves" stroke="url(#silk)" fill="none" stroke-width="1.1"></g>
+     </svg>
+     <div class="headline">
+      <strong id="status" role="status"></strong>
+      <label class="power"><span data-t="enable"></span><input type="checkbox" role="switch" id="enabled"></label>
+     </div>
      <div id="statusDetail" class="result warn" hidden></div>
      <div id="failNote" class="result warn" hidden></div>
-     <div id="statusInfo">
-      <div class="stat"><span id="nodeLabel"></span><b id="active"></b></div>
-      <div id="activeRules" hidden>
-       <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
-       <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
-       <div class="stat"><span data-t="proxyAAAA"></span><span id="aaaaStatus"></span></div>
-       <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
-       <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
-      </div>
-      <div class="stat"><span data-t="devices"></span><button id="deviceCount"></button></div>
+     <div id="statusInfo"><span id="nodeLabel"></span><div class="headline"><b id="active" dir="auto"></b>
+      <button id="change"><span data-t="change"></span><i data-icon="arrows"></i></button></div>
      </div>
+     <span id="welcome" data-t="welcome" hidden></span>
      <div id="standbyNote" class="result warn" hidden></div>
-     <div id="ms" class="result" role="status" hidden></div>
     </div>
-    <label class="row"><span data-t="enable"></span><input type="checkbox" role="switch" id="enabled"></label>
+    <div class="card" id="wizard" hidden>
+     <div class="headline"><h2 data-t="quickStart"></h2><button id="dismiss" data-t="dismiss"></button></div>
+     <ol id="steps">
+      <li><button id="firstAdd" data-t="stepAdd"></button></li>
+      <li><button id="firstPick" data-t="stepPick"></button></li>
+      <li><button id="firstTest" data-t="stepTest"></button></li>
+      <li><button id="firstDevice" data-t="stepClient"></button></li>
+     </ol><p id="stepHint"></p>
+    </div>
+    <div class="metrics" id="metrics">
+     <div class="metric"><span><i data-icon="down"></i><span data-t="rx"></span></span><strong id="rx"></strong><svg id="rxGraph" aria-hidden="true" viewBox="0 0 220 32" preserveAspectRatio="none"></svg></div>
+     <div class="metric"><span><i data-icon="up"></i><span data-t="tx"></span></span><strong id="tx"></strong><svg id="txGraph" aria-hidden="true" viewBox="0 0 220 32" preserveAspectRatio="none"></svg></div>
+     <div class="metric"><span><i data-icon="pulse"></i><span data-t="latency"></span></span><strong id="delay"></strong><button id="test" data-t="test"></button></div>
+     <div class="metric"><span><i data-icon="screen"></i><span data-t="devices"></span></span><strong id="clientTotal"></strong><button id="deviceCount"></button></div>
+    </div>
+    <div id="ms" class="result" role="status" hidden></div>
+    <div class="columns">
+    <div class="card">
+    <h2><i data-icon="route"></i><span data-t="policy"></span></h2>
     <div class="row"><label for="mode" data-t="route"></label><select id="mode"><option value="split" data-t="split"></option><option value="global" data-t="global"></option><option value="custom" data-t="custom"></option></select></div>
     <p id="hint"></p>
     <details id="custom" hidden>
@@ -58,19 +92,39 @@
      <p data-t="listHint"></p>
      <label class="row" id="fallbackRow"><span data-t="fallback"></span><select id="fallback"><option value="proxy" data-t="proxy"></option><option value="direct" data-t="direct"></option></select></label>
     </details>
-    <div class="row" id="nodeRow" hidden><span data-t="node"></span><div class="inline"><span id="nodeName"></span><button id="change" data-t="change"></button></div></div>
+    <div class="row" id="nodeRow" hidden><span data-t="savedNode"></span><button id="nodeName" dir="auto"></button></div>
     <div class="links" id="addLinks"><button id="goAdd" data-t="new"></button><button id="goImport" data-t="addGroup"></button></div>
     <label class="row"><span data-t="failover"></span><input type="checkbox" role="switch" id="failover"></label>
     <p id="failoverHint" data-t="failoverHint" hidden></p>
     <label class="row"><span data-t="strict"></span><select id="strict"><option value="" data-t="strictOff"></option><option value="block" data-t="strictBlock"></option><option value="always" data-t="strictAlways"></option></select></label>
     <p id="strictHint"></p>
     <label class="row"><span data-t="boot"></span><input type="checkbox" role="switch" id="boot"></label>
+    </div>
+    <div class="card">
+     <h2><i data-icon="pulse"></i><span data-t="liveNetwork"></span></h2>
+     <div id="activeRules" hidden>
+      <div class="stat"><span data-t="route"></span><span id="routeStatus"></span></div>
+      <div class="stat"><span>IPv6</span><span id="ipv6Status"></span></div>
+      <div class="stat"><span data-t="proxyAAAA"></span><span id="aaaaStatus"></span></div>
+      <div class="stat"><span>UDP / QUIC</span><span id="udpStatus"></span></div>
+      <div class="stat"><span>DNS</span><span id="dnsStatus"></span></div>
+     </div>
+     <p id="inactiveRules"></p>
+     <div class="links"><button id="checkPaths" data-t="ipv6Check"></button><button id="showGuide" data-t="quickStart"></button></div>
+    </div>
+    </div>
    </section>
 
    <section id="nodes" hidden>
-    <div id="library">
+    <div id="library" class="card">
      <div id="list" hidden>
       <div class="tools"><input id="find" type="search" autocomplete="off" spellcheck="false"><button id="testAll"></button></div>
+      <div class="filters">
+       <select id="nodeProtocol"><option value="" data-t="protocolAll"></option></select>
+       <select id="nodeSort"><option value="order" data-t="originalOrder"></option><option value="latency" data-t="byPing"></option></select>
+       <button id="stars" aria-pressed="false"><i data-icon="star"></i><span data-t="favorites"></span></button>
+      </div>
+      <div id="testProgress" role="status" hidden></div>
       <div id="rows"></div>
       <p id="empty" data-t="noMatch" hidden></p>
       <div class="links"><button id="listAdd" data-t="new"></button></div>
@@ -86,7 +140,7 @@
       <footer><button class="danger" id="deleteGroup" data-t="deleteGroup"></button><button class="primary" id="import" data-t="import"></button><button class="primary" id="refresh" data-t="refresh"></button></footer>
      </div>
     </div>
-    <div id="editor" hidden>
+    <div id="editor" class="card" hidden>
      <div class="links"><button id="back" data-t="back"></button><span id="origin"></span></div>
      <div id="insecure" class="result warn" hidden><span id="insecureText"></span> <button id="trust" data-t="trust"></button></div>
      <label class="row"><span data-t="protocol"></span><select id="nodeType"></select></label>
@@ -97,26 +151,39 @@
    </section>
 
    <section id="network" hidden>
+    <div class="columns">
+    <div class="stack"><div class="card">
+    <h2><i data-icon="globe"></i><span data-t="ipSettings"></span></h2>
     <label class="row"><span data-t="ipv6"></span><select id="ipv6"><option value="proxy" data-t="ipv6Proxy"></option><option value="block" data-t="ipv6Block"></option><option value="direct" data-t="ipv6Direct"></option></select></label>
     <p id="ipv6Hint"></p>
     <label class="row"><span data-t="udp"></span><input type="checkbox" role="switch" id="udp"></label>
     <p id="udpHint" data-t="udpHint"></p>
     <label class="row"><span data-t="quic"></span><input type="checkbox" role="switch" id="quic"></label>
     <p id="quicHint" data-t="quicHint"></p>
-    <h2>DNS</h2>
+    </div><div class="card"><h2><i data-icon="route"></i>DNS</h2>
     <label class="row"><span data-t="local"></span><input id="local" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
     <label class="row"><span data-t="remote"></span><input id="remote" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
     <p data-t="dnsAddressHint"></p>
     <p id="dnsFallback" data-t="dnsFallback" hidden></p>
     <label class="row"><span data-t="proxyAAAA"></span><select id="proxyAAAA"><option value="auto" data-t="aaaaAuto"></option><option value="ipv4" data-t="aaaaIPv4"></option><option value="dual" data-t="aaaaDual"></option></select></label>
     <p id="aaaaHint"></p>
+    <details><summary data-t="advanced"></summary>
     <label class="row" id="dnsTCPRow"><span data-t="dnsTCP"></span><input type="checkbox" role="switch" id="dnsTCP"></label>
     <p id="dnsTCPHint" data-t="dnsTCPHint"></p>
     <label class="row"><span data-t="resniff"></span><input type="checkbox" role="switch" id="resniff"></label>
     <p data-t="resniffHint"></p>
     <label class="row" id="keepDNSRow"><span data-t="keepDNS"></span><input type="checkbox" role="switch" id="keepDNS"></label>
     <p id="keepDNSHint"></p>
-    <h2 data-t="geo"></h2>
+    </details></div>
+    <div class="card"><h2 data-t="routeTest"></h2>
+     <p data-t="routeHelp"></p><form id="routeForm" class="tools">
+      <input id="routeTarget" maxlength="253" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      <button data-t="probe"></button>
+     </form>
+     <div id="routeResult" role="status" hidden></div>
+    </div></div>
+    <div class="stack"><div class="card">
+    <h2><i data-icon="layers"></i><span data-t="geo"></span></h2>
     <div class="row"><span data-t="ruleOrigin"></span><span id="geoState"></span></div>
     <p data-t="geoHint"></p>
     <div class="row"><span>Geosite</span><code id="siteVer"></code></div>
@@ -129,17 +196,18 @@
      <label class="row"><span>GeoIP</span><input id="geoipURL" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4096" placeholder="https://…/geoip.dat"></label>
      <p data-t="ownRulesHint"></p>
     </details>
-    <h2 data-t="updates"></h2>
+    </div><div class="card"><h2><i data-icon="clock"></i><span data-t="updates"></span></h2>
     <label class="row"><span data-t="fetchBy"></span><select id="fetch"><option value="auto" data-t="fetchAuto"></option><option value="proxy" data-t="fetchProxy"></option><option value="direct" data-t="fetchDirect"></option></select></label>
     <p data-t="fetchHint"></p>
     <label class="row"><span data-t="nodesEvery"></span><select id="nodesEvery"></select></label>
     <label class="row"><span data-t="geoEvery"></span><select id="geoEvery"></select></label>
     <label class="row" id="hourRow"><span data-t="hour"></span><select id="hour"></select></label>
     <p id="autoHint" data-t="autoHint"></p>
+    </div></div></div>
    </section>
 
    <section id="devices" hidden>
-    <div class="overview">
+    <div class="overview card">
      <div class="headline"><h2>IPv6 · DNS</h2><button id="ipv6Check" data-t="ipv6Check"></button></div>
      <div class="stat"><span data-t="ipv6"></span><span id="lan6Status"></span></div>
      <div class="stat" id="node6Row"><span data-t="node6"></span><span id="node6Status"></span></div>
@@ -147,9 +215,14 @@
      <div id="ipv6Result" role="status" hidden></div>
     </div>
     <p id="setup6"></p>
-    <div id="deviceRows"></div>
+    <div class="card"><div class="filters">
+     <input type="search" id="deviceFind" autocomplete="off" autocapitalize="none" spellcheck="false">
+     <select id="deviceSort"><option value="" data-t="recent"></option><option value="rate" data-t="byRate"></option><option value="today" data-t="byToday"></option><option value="days" data-t="byMonth"></option></select>
+     <select id="deviceFilter"><option value="" data-t="deviceAll"></option><option value="online" data-t="recentOnly"></option><option value="alert" data-t="ipv6Alert"></option></select>
+    </div>
+    <div id="deviceRows"></div><p id="noDevices" data-t="noMatch" hidden></p>
     <p id="deviceHint"></p>
-    <details id="setup">
+    </div><div class="card"><details id="setup">
      <summary data-t="setup"></summary>
      <p id="setupHint"></p>
      <div id="manual">
@@ -164,25 +237,37 @@
     <div id="dhcpWarn" class="result warn" role="status" hidden></div>
     <p data-t="dhcpHint"></p>
     <div class="row"><span data-t="dhcpPool"></span><div class="inline range"><input id="dhcpFrom" inputmode="decimal" autocomplete="off" maxlength="15"><span>–</span><input id="dhcpTo" inputmode="decimal" autocomplete="off" maxlength="15"><button id="dhcpSave" data-t="dhcpSave"></button></div></div>
+    </div>
    </section>
 
    <section id="system" hidden>
+    <div class="metrics">
+     <div class="metric"><span data-t="cpu"></span><strong id="cpu"></strong><svg id="cpuGraph" aria-hidden="true" viewBox="0 0 220 32" preserveAspectRatio="none"></svg></div>
+     <div class="metric"><span data-t="memory"></span><strong id="ram"></strong><svg id="ramGraph" aria-hidden="true" viewBox="0 0 220 32" preserveAspectRatio="none"></svg></div>
+     <div class="metric"><span data-t="temperature"></span><strong id="heat"></strong><svg id="heatGraph" aria-hidden="true" viewBox="0 0 220 32" preserveAspectRatio="none"></svg></div>
+     <div class="metric"><span data-t="uptime"></span><strong id="uptime"></strong><small data-t="sinceBoot"></small></div>
+    </div>
+    <p data-t="historyHint"></p>
+    <div class="columns"><div class="stack"><div class="card">
     <h2 data-t="pi"></h2>
     <div class="row"><span data-t="board"></span><span id="board"></span></div>
     <div class="row"><span data-t="architecture"></span><span id="architecture"></span></div>
     <div class="row"><span data-t="instructions"></span><span id="instructions"></span></div>
-    <div class="row"><span data-t="cpu"></span><span id="cpu"></span></div>
     <div class="row"><span data-t="memory"></span><span id="memory"></span></div>
-    <div class="row"><span data-t="temperature"></span><span id="heat"></span></div>
     <div class="row"><span data-t="undervoltage"></span><span id="undervoltage"></span></div>
     <div class="row"><span data-t="throttling"></span><span id="throttling"></span></div>
     <div class="row"><span data-t="diskFree"></span><span id="diskFree"></span></div>
     <div id="trouble" class="result warn" role="status" hidden></div>
-    <h2 data-t="versions"></h2>
+    </div><div class="card"><h2 data-t="versions"></h2>
     <div class="row"><span>QforPi</span><div class="inline"><span id="appVersion"></span><button id="upgradeApp" data-t="upgradeNow" hidden></button></div></div>
     <div class="row"><span>Xray-core</span><div class="inline"><span id="coreVersion"></span><button id="upgradeCore" data-t="upgradeNow" hidden></button></div></div>
     <div class="links"><button id="checkUpgrade" data-t="checkUpgrade"></button></div>
-    <h2 data-t="diagnostics"></h2>
+    </div></div><div class="stack"><div class="card">
+    <h2><i data-icon="pulse"></i><span data-t="diagnostics"></span></h2>
+    <div class="row"><span data-t="publicIP"></span><button id="exitCheck" data-t="probe"></button></div>
+    <p data-t="ipHelp"></p><div id="exitResult" role="status" hidden></div>
+    <div class="row"><span data-t="dnsAudit"></span><button id="dnsAudit" data-t="probe"></button></div>
+    <p data-t="auditHelp"></p><div id="auditResult" role="status" hidden></div>
     <div class="row"><span>DNS · www.google.com</span><button id="dnsCheck" data-t="dnsCheck"></button></div>
     <div id="dnsMs" class="result" role="status" hidden></div>
     <div class="row"><span data-t="log"></span><div class="inline"><button id="report" data-t="report"></button><button id="download" data-t="download"></button></div></div>
@@ -190,7 +275,7 @@
     <pre id="output" hidden></pre>
     <div class="row"><span data-t="errors"></span><div class="inline"><span id="noErrors" data-t="noErrors"></span><button id="clearErrors" data-t="clearErrors" hidden></button></div></div>
     <div id="errorRows"></div>
-    <h2 data-t="backup"></h2>
+    </div><div class="card"><h2 data-t="backup"></h2>
     <div class="row"><span data-t="allSettings"></span><div class="inline"><button id="backup" data-t="backupSave"></button><button id="restore" data-t="backupLoad"></button><input type="file" id="backupFile" accept=".json,application/json" hidden></div></div>
     <p data-t="backupHint"></p>
     <h2 data-t="changePassword"></h2>
@@ -200,10 +285,14 @@
      <label class="row"><span data-t="newPassword"></span><input id="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
      <footer><button class="primary" data-t="savePassword"></button></footer>
     </form>
+    </div></div></div>
    </section>
 
    <div id="actions">
-    <footer><button class="primary" id="apply" data-t="apply"></button></footer>
+    <div id="conflictNote" class="warn" role="alert" hidden><span id="conflictText"></span>
+     <div class="links"><button id="reloadSettings" data-t="reloadSettings"></button><button id="keepChanges" data-t="keepChanges"></button></div>
+    </div>
+    <footer><span id="pendingCount"></span><button id="undo" data-t="undoChanges"></button><button class="primary" id="apply" data-t="apply"></button></footer>
     <div id="feedback" role="status" aria-live="polite" hidden></div>
    </div>
   </div>

@@ -1,6 +1,8 @@
 """What the user has saved: subscriptions, nodes, the chosen node and the settings."""
 import copy
+import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -16,11 +18,30 @@ MAX_TOTAL = 512
 RESERVED = {'manual', '手动', '手動', 'applied copy', '已应用副本', '已套用副本'}
 
 
+class Trial:
+    """An unconfirmed configuration never replaces the last working file.
+
+    A restart, power loss or 'qforpi direct' will therefore use the old settings,
+    even on a Pi without a working clock. Only an explicit confirmation writes.
+    """
+    def __init__(self, state):
+        self.data = state.dump()
+        self.id = secrets.token_hex(16)
+        self.until = time.monotonic() + 90
+
+    def remaining(self):
+        return max(0, math.ceil(self.until - time.monotonic()))
+
+    def summary(self):
+        return {'id': self.id, 'seconds': self.remaining()}
+
+
 class State:
     """A copy of the saved state. Change it, then save it."""
 
-    def __init__(self, data=None):
+    def __init__(self, data=None, trial=None):
         data = data or {}
+        self.trial = trial
         self.groups = data.get('groups') or []
         self.manual = data.get('manual') or []
         self.node = data.get('node') or {}
@@ -32,7 +53,14 @@ class State:
         self.dhcp = {'on': False, 'from': '', 'to': '', **(data.get('dhcp') or {})}
 
     def dump(self):
-        return json.dumps(vars(self), ensure_ascii=False)
+        return json.dumps({k: v for k, v in vars(self).items() if k != 'trial'}, ensure_ascii=False)
+
+    def revision(self):
+        return hashlib.sha256(json.dumps([self.enabled, self.geo, self.settings], sort_keys=True).encode()).hexdigest()
+
+    def check_revision(self, request):
+        if 'revision' in request and request['revision'] != self.revision():
+            raise Failure('conflict')
 
     # Lookups
 
@@ -178,7 +206,7 @@ class State:
 
 def backup(state):
     """All that the user has set, for a file. The rules can be downloaded again."""
-    return {k: v for k, v in vars(state).items() if k != 'geo'}
+    return {k: v for k, v in vars(state).items() if k not in ('geo', 'trial')}
 
 
 def from_backup(data):
@@ -222,6 +250,7 @@ class Store:
         self.lock = threading.RLock()
         self.broken = False
         self.data = '{}'
+        self.trial = None
         self.shared = ('', None)
         try:
             with open(self.path, encoding='utf8') as f:
@@ -232,18 +261,36 @@ class Store:
         except (OSError, ValueError, TypeError, AttributeError):
             self.data, self.broken = '{}', True
 
-    def read(self):
-        return State(json.loads(self.data))
+    def read(self, committed=False):
+        trial = None if committed else self.trial
+        return State(json.loads(trial.data if trial else self.data), trial)
 
     def look(self):
         """The same state for all who only look at it. The loop does so every few seconds,
         and hundreds of nodes take a small Pi a while to read."""
-        data, state = self.shared
-        if data is not self.data:
-            data = self.data
-            state = State(json.loads(data))
+        cached, state = self.shared
+        trial = self.trial
+        data = trial.data if trial else self.data
+        if data is not cached or state.trial is not trial:
+            state = State(json.loads(data), trial)
             self.shared = data, state
         return state
+
+    def stage(self, state):
+        if self.broken:
+            raise Failure('disk')
+        if self.trial or state.trial:
+            raise Failure('rollbackPending')
+        self.trial = Trial(state)
+
+    def resolve(self, token, confirm=False):
+        trial = self.trial
+        if not trial or trial.id != token or (confirm and not trial.remaining()):
+            raise Failure('conflict')
+        if confirm:
+            write_file(self.path, trial.data)
+            self.data = trial.data
+        self.trial = None
 
     def save(self, state):
         if self.broken:
@@ -252,6 +299,8 @@ class Store:
         self.put(state)
 
     def put(self, state):
+        if self.trial or state.trial:
+            raise Failure('rollbackPending')
         if self.broken:
             os.replace(self.path, self.path + '.broken')
             self.broken = False

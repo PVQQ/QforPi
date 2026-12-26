@@ -5,12 +5,15 @@ import threading
 import time
 
 from . import VERSION, Failure, config, core, devices, dhcp, fetch, health, journal, nodes, ra, service, store, system, updates
+from .diagnostics import Diagnostics
 
 
-class Api:
+class Api(Diagnostics):
     def __init__(self, svc):
         self.svc, self.store = svc, svc.store
         self.checking = threading.Lock()
+        self.dhcp_change = threading.Lock()
+        self.stops = 0
         self.next_solicitation = 0
 
     def call(self, request):
@@ -18,8 +21,14 @@ class Api:
         method = getattr(self, 'do_' + action, None) if isinstance(action, str) and action.isalnum() else None
         if not method:
             raise Failure('settings')
-        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade', 'backup', 'health', 'ipv6Check', 'clearErrors')
+        quiet = action in ('state', 'detail', 'subscription', 'report', 'test', 'checkUpgrade', 'backup', 'health', 'ipv6Check',
+                           'clearErrors', 'routeTest', 'dnsAudit', 'exitCheck')
         try:
+            trial = self.store.look().trial
+            if trial:
+                self.svc.expire_settings(trial)
+                if self.store.trial and not quiet and action not in ('check', 'dnsCheck', 'stop', 'confirmSettings', 'revertSettings'):
+                    raise Failure('rollbackPending')
             reply = method(request)
         except Failure as e:
             if not quiet:
@@ -63,6 +72,7 @@ class Api:
         return {
             'version': VERSION, 'core': core.version(), 'status': status, 'detail': svc.detail,
             'blocked': svc.blocked, 'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
+            'optionsRevision': state.revision(), 'rollback': state.trial.summary() if state.trial else None,
             'active': state.node.get('name', ''), 'standby': standby, 'groups': groups, 'nodes': rows,
             'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
             'dns': svc.dns if running else '', 'ipv6': six, 'ownDNS': bool(net and svc.own_dns),
@@ -113,23 +123,54 @@ class Api:
     # Settings
 
     def do_apply(self, request):
-        s = config.check(request.get('options') or {})
+        stops = self.stops
         now = self.store.look()
+        now.check_revision(request)
+        s = config.check(request.get('options') or {})
         if not now.enabled or s['selected'] != now.node.get('id'):
             # Otherwise nothing gets worse, and what else has been changed may be the remedy.
             self.ask_xray(s['selected'], 'chooseFirst')
         with self.store.lock:
             state = self.store.read()
+            state.check_revision(request)
+            if stops != self.stops:
+                raise Failure('conflict')
             n = state.find(s['selected'])[0]
             if not n:
                 raise Failure('chooseFirst')
             config.check_categories(s, service.read_rules(state))
+            # Boot and update schedules, source URLs and automatic failover do not
+            # change the network in use. Keep the guard during reconnects, too.
+            trial = (request.get('guard') is True and state.enabled and
+                     any(s[k] != state.settings[k] for k in s if k not in config.PASSIVE or k in ('selected', 'strict')))
+            if trial and self.dhcp_change.locked():
+                raise Failure('busy')
             state.settings = s
             state.choose(n)
             state.enabled = state.enabled or request.get('start') is True
-            self.store.save(state)
-        self.svc.changed(forget_standby=True)
+            if trial:
+                self.store.stage(state)
+                state = self.store.look()
+            else:
+                self.store.save(state)
+            self.svc.changed(forget_standby=True)
         return self.summary(state)
+
+    def do_confirmSettings(self, request):
+        with self.store.lock:
+            trial = self.store.trial
+            if not trial or request.get('id') != trial.id:
+                raise Failure('conflict')
+            if self.current_status() != 'running' or self.svc.done < self.svc.asked:
+                raise Failure('rollbackNotReady')
+            self.store.resolve(request['id'], confirm=True)
+        return self.summary()
+
+    def do_revertSettings(self, request):
+        with self.store.lock:
+            self.store.resolve(request.get('id'))
+            self.svc.changed(forget_standby=True)
+        return self.summary()
 
     def ask_xray(self, nid, missing):
         """A node that Xray refuses would leave everybody without the proxy."""
@@ -146,6 +187,10 @@ class Api:
 
     def do_stop(self, request):
         with self.store.lock:
+            self.stops += 1
+            # Restore the old options, but never undo an explicit stop later.
+            if self.store.trial:
+                self.store.resolve(self.store.trial.id)
             state = self.store.read()
             state.enabled = False
             self.store.save(state)
@@ -195,12 +240,26 @@ class Api:
         return self.summary(state)
 
     def do_dhcp(self, request):
+        # DHCP may need a second write if the pool could not be started. Do
+        # not stage a trial between those writes or hold the store while waiting.
+        if not self.dhcp_change.acquire(blocking=False):
+            raise Failure('busy')
+        try:
+            if self.store.trial:
+                raise Failure('rollbackPending')
+            return self._dhcp(request)
+        finally:
+            self.dhcp_change.release()
+
+    def _dhcp(self, request):
         net = self.svc.net
         want = dhcp.check(request, net)
         if want['on'] and not self.svc.dhcp.running:
             dhcp.ready(net)
         with self.store.lock:
             state = self.store.read()
+            if state.trial:
+                raise Failure('rollbackPending')
             state.dhcp = want
             self.svc.dhcp.error = ''
             self.store.save(state)
@@ -210,17 +269,18 @@ class Api:
                 break
             time.sleep(0.1)
         if want['on'] and self.svc.dhcp.error:
+            error = self.svc.dhcp.error
             with self.store.lock:
                 state = self.store.read()
                 state.dhcp['on'] = False
                 self.store.save(state)
-            raise Failure(self.svc.dhcp.error)
+            raise Failure(error)
         return self.summary(state)
 
     # Backups
 
     def do_backup(self, request):
-        return {'name': time.strftime('qforpi-%Y%m%d.json'), 'data': {'qforpi': VERSION, **store.backup(self.store.read())}}
+        return {'name': time.strftime('qforpi-%Y%m%d.json'), 'data': {'qforpi': VERSION, **store.backup(self.store.read(committed=True))}}
 
     def do_restore(self, request):
         new = store.from_backup(request.get('data'))
@@ -270,7 +330,17 @@ class Api:
         n = state.find(request.get('id'))[0]
         if not n:
             raise Failure('invalidNode')
-        return {'ms': self.svc.failover.probe([n], state)[0]}
+        if request.get('ipv6') is not True:
+            return {'ms': self.svc.failover.probe([n], state)[0]}
+        before, ipv6 = self._context(), set()
+        ms = self.svc.failover.probe([n], state, ipv6=ipv6)[0]
+        # A single-session node reuses the live core and its latest probe. In
+        # IPv4-only networks that core may not have a probe result at all.
+        live = self.svc.live_id().rpartition(':')[2]
+        shared = live == n['id'].rpartition(':')[2] and nodes.shares_connection(n)
+        unknown = not ms or before != self._context() or (shared and (
+            self.svc.node6 is None or self.svc.mode6 != 'proxy' or self.svc.missed6))
+        return {'ms': ms, 'ipv6': None if unknown else n['id'] in ipv6}
 
     def do_saveNode(self, request):
         try:
@@ -370,11 +440,15 @@ class Api:
 
     def do_geo(self, request):
         state = self.store.read()
+        state.check_revision(request)
         options = request.get('options') or {}
         s = config.check({**state.settings, **{k: options.get(k, '') for k in ('geositeURL', 'geoipURL')}})
         files = updates.fetch_rules(self.svc.route(state, updates.PAGE), s)
         with self.store.lock:
             state = self.store.read()
+            state.check_revision(request)
+            if state.trial:
+                raise Failure('rollbackPending')
             # New addresses are only saved if they lead to rules.
             state.settings.update({k: s[k] for k in ('geositeURL', 'geoipURL')})
             new = updates.store_rules(state, files)
@@ -386,6 +460,7 @@ class Api:
     def do_resetGeo(self, request):
         with self.store.lock:
             state = self.store.read()
+            state.check_revision(request)
             state.geo = state.settings['geositeURL'] = state.settings['geoipURL'] = ''
             try:
                 config.check_categories(state.settings, service.read_rules(state))
@@ -398,18 +473,23 @@ class Api:
     # Checks
 
     def do_check(self, request):
+        before = self._context()
         path = self.svc.socket('check')
-        if not path:
+        if self.current_status() != 'running' or not path:
             raise Failure('check')
         ms, status, tls = fetch.check(path, 12)
+        if before != self._context():
+            raise Failure('ipv6Changed')
         return {'ms': ms, 'http': status, 'tls': tls}
 
     def do_dnsCheck(self, request):
-        net = self.current_net()
+        before, net = self._context(), self.current_net()
         if self.svc.status != 'running' or not net:
             raise Failure('dnsFail')
         start = time.monotonic()
         found = fetch.addresses(fetch.udp_dns((net.addr, config.RESOLVER), 2, 4))
+        if before != self._context():
+            raise Failure('ipv6Changed')
         if not found:
             raise Failure('dnsFail')
         return {'ms': int((time.monotonic() - start) * 1000), 'address': found[0], 'count': len(found)}

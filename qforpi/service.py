@@ -279,7 +279,18 @@ class Service:
         except OSError as e:
             self.journal.error('service', e)
 
+    def expire_settings(self, trial):
+        """No browser, clock synchronization or further request is needed to undo a trial."""
+        if not trial or trial.remaining():
+            return
+        with self.store.lock:
+            if self.store.trial is trial:
+                self.store.resolve(trial.id)
+                self.record('rollback')
+                self.changed(forget_standby=True)
+
     def tick(self):
+        self.expire_settings(self.store.look().trial)
         asked, now, state = self.asked, time.monotonic(), self.store.look()
         fresh = self.stale or self.blind or now - self.looked >= LOOK
         if fresh:
@@ -638,7 +649,8 @@ class Service:
         while not self.closing.wait(60):
             # Whatever a server sends, the next one gets its turn.
             try:
-                updates.automatic(self)
+                if not self.store.look().trial:
+                    updates.automatic(self)
             except Exception as e:
                 self.journal.error('update', e)
             try:

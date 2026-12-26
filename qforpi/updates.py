@@ -129,7 +129,7 @@ def automatic(svc):
     now = time.time()
     state = svc.store.read()
     s = state.settings
-    if svc.status != 'running':
+    if state.trial or svc.status != 'running':
         return
     ready = lambda key: time.monotonic() - tried.get(key, -1e9) >= 0
     for g in state.groups:
@@ -139,6 +139,8 @@ def automatic(svc):
                 body = svc.route(state, 60).get(g['url'], nodes.MAX_BYTES)[0]
                 with svc.store.lock:
                     fresh = svc.store.read()
+                    if fresh.trial:
+                        return
                     target = next((x for x in fresh.groups if x['id'] == g['id'] and x['url'] == g['url']), None)
                     if not target:
                         continue
@@ -156,7 +158,7 @@ def automatic(svc):
             files = fetch_rules(svc.route(state, 180), s)
             with svc.store.lock:
                 fresh = svc.store.read()
-                if any(fresh.settings[k] != s[k] for k in ('geositeURL', 'geoipURL')):
+                if fresh.trial or fresh.geo != state.geo or any(fresh.settings[k] != s[k] for k in ('geositeURL', 'geoipURL')):
                     return
                 try:
                     new = store_rules(fresh, files)

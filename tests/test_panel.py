@@ -117,6 +117,24 @@ class Diagnostics(unittest.TestCase):
         with patch.object(ra, 'ping', side_effect=[{ip}, {ip}, {ip}, None]), patch.object(system, 'neighbours', return_value={ip: self.mac}):
             self.assertEqual(ra.check(self.net, [self.mac]), {self.mac: None})
 
+    def test_late_neighbour_needs_a_fresh_echo(self):
+        from qforpi import config, ra, system
+        ip = '2001:db8::20'
+        for direct, through, expected in [({ip}, {ip}, True), ({ip}, set(), False), (set(), set(), None)]:
+            replies = [set(), set(), {ip}, {ip}, direct, through]
+            with patch.object(ra, 'ping', side_effect=replies) as probe, \
+                    patch.object(system, 'neighbours', side_effect=[{}, {ip: self.mac}]):
+                self.assertIs(ra.check(self.net, [self.mac])[self.mac], expected)
+                probe.assert_called_with([ip], config.OWN6, self.net.dev)
+
+    def test_no_neighbour_stops_after_two_discovery_rounds(self):
+        from qforpi import ra, system
+        with patch.object(ra, 'ping', return_value=set()) as probe, \
+                patch.object(system, 'neighbours', return_value={'fe80::1': self.mac}) as lookup:
+            self.assertEqual(ra.check(self.net, [self.mac]), {self.mac: None})
+            self.assertEqual(lookup.call_count, 2)
+            self.assertEqual(probe.call_count, 4)
+
     @patch('socket.if_nametoindex', return_value=7)
     @patch('socket.socket')
     def test_other_dns(self, make_socket, index):

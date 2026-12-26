@@ -234,11 +234,19 @@ def check(net, macs):
     out = dict.fromkeys(macs)
     if not net.global6 or not macs:
         return out
-    # Their addresses for the internet are only known after they have answered from there.
-    ping(ping(['ff02::1'], net.global6[0], net.dev) or (), net.global6[0], net.dev, 0.6)
     near = [ipaddress.ip_network(n) for n in net.near6 if not n.startswith(('fe80', config.OWN6))]
-    addresses = {a: mac for a, mac in system.neighbours(net).items()
-                 if ':' in a and mac in out and any(ipaddress.ip_address(a) in n for n in near)}
+    # A newly connected device can have a default router before its global
+    # address appears in the neighbour table. Allow one more discovery pass.
+    # Use only the latest mapping and fresh replies for the actual verdict.
+    for _ in range(2):
+        peers = ping(['ff02::1'], net.global6[0], net.dev)
+        ping(peers or (), net.global6[0], net.dev, 0.6)
+        addresses = {a: mac for a, mac in system.neighbours(net).items()
+                     if ':' in a and mac in out and any(ipaddress.ip_address(a) in n for n in near)}
+        if len(set(addresses.values())) == len(out):
+            break
+    if not addresses:
+        return out
     direct, through = (ping(list(addresses), source, net.dev) for source in (net.global6[0], config.OWN6))
     if through is None:
         return out

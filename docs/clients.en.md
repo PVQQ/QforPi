@@ -2,7 +2,7 @@
 
 [Home](../README.en.md) · [简体中文](clients.md)
 
-Keep your current Wi-Fi connection. Change only the IPv4 and DNS settings for that network. This guide uses `192.168.1.1` for the main router and `192.168.1.5` for the Pi. If your addresses differ, use the values on **Devices**.
+Keep your current Wi-Fi connection. Change only the IPv4 and DNS settings for that network. This guide uses `192.168.1.1` for the main router and `192.168.1.5` for the Pi. If your addresses differ, open **Devices → Enter this on your phone or computer**. **Overview → Getting started → Set up a device** opens the same instructions.
 
 Give each device its own unused IP, preferably outside the DHCP pool. If the router hands out addresses ending in 100 through 199, you might start at `192.168.1.20`.
 
@@ -51,6 +51,16 @@ Under **TCP/IP**, set **Configure IPv4** to **Manually**. Use `192.168.1.20` for
 ## TVs and consoles
 
 Select manual network configuration. Use `192.168.1.5` as both gateway and DNS. Pick an unused IP and use the same subnet mask as above.
+
+## Find a device and check usage
+
+Select **View devices** on **Overview** and search for part of a name, hostname, IP or MAC address. Icons are guesses based on names. Verify the MAC address before renaming a device.
+
+- **Recently seen** filters by recent IPv4 activity through the Pi. A Wi-Fi client that sends no traffic through it may be absent.
+- **Current speed**, **Today’s usage** and **30-day usage** sort by combined download and upload, highest first. Return to **Recent first** for a steadier list.
+- **IPv6 warnings** shows clients whose router advertisement could not be sent and clients that answered only the local probe in the [current check](routing.en.md#check-ipv6-and-dns). Results expire after one minute. An empty list can mean too few replies.
+
+A [device rule](routing.en.md#per-device-rules) applies to new connections immediately. Device rules and DHCP changes are outside the 90-second trial for network settings.
 
 ## Use the Pi for the whole network
 
@@ -136,4 +146,4 @@ sudo netplan try
 
 ## Verify the connection
 
-Visit an internet site and look for the device and its traffic under **Devices**. Choose an IP lookup site that should be proxied under your rules and compare its result with the node's exit address. If you have IPv6, check IPv4 and IPv6 separately. An IPv4-only result can be due to your [DNS policy for proxied names](routing.en.md#dns-for-proxied-names) or a site without IPv6.
+Visit an internet site and look for the device and its traffic under **Devices**. Choose an IP lookup site that should be proxied under your rules and compare its result with the node's exit address. Use [Public IPs](troubleshooting.en.md#exit-addresses-and-dns) on the Pi for a reference, then check the phone or computer directly. If you have IPv6, check IPv4 and IPv6 separately. An IPv4-only result can be due to your [DNS policy for proxied names](routing.en.md#dns-for-proxied-names) or a site without IPv6.
