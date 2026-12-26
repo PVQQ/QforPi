@@ -1337,15 +1337,21 @@ def test_ipv6(w):
     p, c = w.panel, w.client
     s = w.use('vless reality vision', ipv6='proxy')
     end = time.time() + 40
-    while 'pref high' not in lab.ns('client', 'ip -6 route show default') and time.time() < end:
+    while time.time() < end:
+        if ('pref high' in lab.ns('client', 'ip -6 route show default') and
+                ' global ' in lab.ns('client', 'ip -6 addr show dev eth0 -tentative')):
+            break
         c("web('%s')" % lab.MAINLAND)
         time.sleep(1)
     expect('the client prefers the Pi', lab.ns('client', 'ip -6 route show default'), 'pref high')
     expect('another device does not', 'pref high' in lab.ns('other', 'ip -6 route show default'), False)
-    c("web('%s')" % lab.MAINLAND6)
+    expect('the first client IPv6 request reaches the mainland', c("web('%s')" % lab.MAINLAND6), '^2001:470:1f05:1:')
     row = p.ok('state')['devices'][0]
     expect('the page shows it', (row['ip'], row['ipv6']), (lab.CLIENT, 'taken'))
-    expect('and the device confirms it', p.ok('ipv6Check'), {'devices': {row['mac']: 'taken'}, 'rival': False})
+    fresh = p.ok('ipv6Check')
+    if fresh['devices'].get(row['mac']) != 'taken':
+        print('     IPv6 neighbours at the gateway:', lab.ns('pi', 'ip -6 neigh show dev eth0'))
+    expect('and the device confirms it', fresh, {'devices': {row['mac']: 'taken'}, 'rival': False})
     # A switch with RA Guard
     own = lab.ns('pi', 'cat /sys/class/net/eth0/address').strip()
     if 'rror' not in lab.sh("""ip netns exec q-router nft -f - <<'R'
