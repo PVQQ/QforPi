@@ -1345,6 +1345,8 @@ R""" % own, False):
 
 
 def main():
+    if not __debug__:
+        sys.exit('Network tests require assertions. Run without -O or PYTHONOPTIMIZE.')
     xray, rules, names = sys.argv[1], sys.argv[2], sys.argv[3:]
     tests = {k[5:]: v for k, v in globals().items() if k.startswith('test_')}
     for name in names or tests:
