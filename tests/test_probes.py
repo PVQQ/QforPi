@@ -97,7 +97,7 @@ class Candidates(unittest.TestCase):
         state.manual = self.items = [nodes.parse('trojan://test@n%d.example.com:443' % i) for i in range(5)]
         state.choose(self.items[0])
         state.settings.update(failover=True, proxyAAAA='auto')
-        svc = self.svc = Mock(mode6='proxy', live=state.node, asked=1, settings=state.settings, dns='tcp')
+        svc = self.svc = Mock(mode6='proxy', node6=False, live=state.node, asked=1, settings=state.settings, dns='tcp')
         svc.store.read.return_value = state
         svc.live_id.side_effect = lambda: svc.live['id']
         self.watch = failover.Failover(svc)
@@ -142,9 +142,10 @@ class Candidates(unittest.TestCase):
                 self.svc.mode6 = mode
                 self.state.settings['proxyAAAA'] = policy
 
-                def probe(items, pins, dns, ipv6):
+                def probe(items, pins, dns, ipv6, remote):
                     self.assertEqual(items, self.items[:4])
                     self.assertEqual(ipv6, None if dual is None else set())
+                    self.assertEqual(remote, '')
                     if dual:
                         ipv6.update(items[i]['id'] for i in dual)
                     return [0, 55, 99, 1]
@@ -164,7 +165,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual(probe.call_args.args[0], self.items[1:2])
 
     def test_recovered_live_node_wins_even_if_only_the_backup_has_ipv6(self):
-        def probe(batch, state, ipv6):
+        def probe(batch, state, ipv6, check_dns):
             ipv6.add(batch[1]['id'])
             return [100, 1]
         self.watch.probe = probe
@@ -186,3 +187,92 @@ class Candidates(unittest.TestCase):
         self.assertEqual(self.svc.live, self.items[0])
         self.svc.core.switch.assert_called_once()
         self.svc.ask_ipv6_again.assert_called_once()
+
+    def test_return_does_not_reuse_the_other_nodes_policy(self):
+        from qforpi import failover
+
+        for was_dual in (True, False):
+            self.svc.live, self.svc.node6, self.svc.have = self.items[1], was_dual, 'standby'
+            self.watch.standby = {'node': self.items[1], 'for': self.items[0]['id']}
+            self.watch.steady = failover.STEADY - 1
+
+            def probe(batch, state, ipv6, check_dns):
+                self.assertIsInstance(ipv6, set)
+                if not was_dual:
+                    ipv6.add(state.node['id'])
+                return [80]
+            self.watch.probe = probe
+            self.watch.come_back(self.state, lambda: True)
+            self.svc.core.switch.assert_not_called()
+            self.assertIsNone(self.svc.have)
+            self.assertIsNone(self.watch.standby)
+
+    def test_live_check_requires_the_selected_ipv6_resolver_only_when_used(self):
+        from qforpi import failover, fetch
+
+        self.svc.mode6 = ''
+        self.svc.socket.side_effect = lambda name: '/live/' + name
+        self.state.settings.update(remote='2001:db8::53', proxyAAAA='ipv4')
+        watch = failover.Failover(self.svc)
+        with patch.object(fetch, 'check', return_value=(9, 204, 'TLSv1.3')), patch.object(fetch, 'tcp_dns', return_value=False) as dns:
+            self.assertFalse(watch.reachable())
+            self.assertEqual(dns.call_count, failover.TRIES)
+            dns.assert_called_with('/live/check-remote')
+            dns.reset_mock()
+            self.state.settings.update(mode='custom', fallback='direct', proxy='')
+            self.assertTrue(watch.reachable())
+            self.state.settings.update(mode='split', remote='1.1.1.1')
+            self.assertTrue(watch.reachable())
+            dns.assert_not_called()
+
+    @patch('qforpi.core.probe_width', return_value=2)
+    def test_search_continues_until_the_selected_ipv6_resolver_answers(self, width):
+        from qforpi import core, fetch
+
+        remote = '2001:db8::53'
+        self.state.settings['remote'] = remote
+
+        def start(build, assets):
+            path = '/batch%d' % len(batches)
+            conf = build(path)
+            batches.append(conf)
+            return Mock(dir=path, config=conf)
+
+        for mode, policy, works in [('', 'ipv4', True), ('block', 'auto', True), ('proxy', 'auto', True), ('proxy', 'dual', False)]:
+            with self.subTest(mode=mode, policy=policy, works=works):
+                self.watch.reset()
+                self.svc.mode6 = mode
+                self.state.settings['proxyAAAA'] = policy
+                batches = []
+                dns = lambda path: works and path == '/batch1/1-remote'
+                with patch.object(core, 'Core', start), patch.object(fetch, 'check', return_value=(11, 204, 'TLSv1.3')), \
+                        patch.object(fetch, 'tcp_dns', dns), patch.object(fetch, 'has_ipv6') as general:
+                    self.watch.look_after(self.state, self.svc.have)
+                self.assertEqual(self.watch.wanted(self.state), self.items[3 if works else 0])
+                self.assertEqual(len(batches), 2 if works else 3)
+                general.assert_not_called()
+                for conf in batches:
+                    checks = [c for c in conf['inbounds'] if c['tag'].endswith('-remote')]
+                    self.assertEqual(len(checks), len(conf['outbounds']) - 1)
+                    for c in checks:
+                        self.assertEqual(c['settings'], dict(address=remote, port=53, network='tcp'))
+                        rule = next(r for r in conf['routing']['rules'] if c['tag'] in r['inboundTag'])
+                        self.assertEqual(rule['outboundTag'] + '-remote', c['tag'])
+
+    def test_unreachable_ipv6_resolver_breaks_the_recovery_streak(self):
+        from qforpi import core, failover, fetch
+
+        self.svc.live, self.svc.mode6 = self.items[1], ''
+        self.watch.standby = {'node': self.svc.live, 'for': self.items[0]['id']}
+        self.watch.steady = failover.STEADY - 1
+        self.state.settings.update(remote='2001:db8::53', proxyAAAA='ipv4')
+        start = lambda build, assets: Mock(dir='/test', config=build('/test'))
+        with patch.object(core, 'Core', start), patch.object(fetch, 'check', return_value=(9, 204, 'TLSv1.3')), \
+                patch.object(fetch, 'tcp_dns', return_value=False) as dns:
+            self.watch.come_back(self.state, lambda: True)
+            dns.assert_called_once_with('/test/0-remote')
+            self.assertEqual(self.watch.probe([self.state.node], self.state), [9])  # Manual test.
+            self.assertEqual(dns.call_count, 1)
+        self.assertEqual(self.watch.steady, 0)
+        self.assertEqual(self.watch.wanted(self.state), self.svc.live)
+        self.svc.core.switch.assert_not_called()

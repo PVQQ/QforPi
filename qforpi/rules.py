@@ -146,6 +146,9 @@ def proxy(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
               others + 'ip daddr @cn4 return', 'ip daddr . th dport @nodes4 return']
     if six != 'block':
         around += [others + 'ip6 daddr @cn6 return', 'ip6 daddr . th dport @nodes6 return']
+    if six == 'node' and config.proxy_dns(s) == 'off':
+        # Only the explicitly proxied devices depend on this node.
+        around.append(others + 'meta nfproto ipv6 return')
     free = ['ether saddr %s return' % macs(never)] if never else []
     quic = config.allows_quic(s)
     taken = '{ tcp, udp }' if s['udp'] else 'tcp'

@@ -1,58 +1,73 @@
 # 代码和测试
 
-程序是用 Python 写的，只用标准库，没有要编译的东西。安装脚本做的事就是把仓库里的文件复制到 `/opt/qforpi`，再下载 Xray 和分流规则。
+[返回首页](../README.md) · [English](development.en.md)
 
-想改代码可以从 `qforpi/service.py` 看起，主循环在里面。它看正在跑的和保存的设置是不是一致，不一致就改过来。网络一有变化，内核会通知它；防火墙规则还在不在，每秒看一眼。都没有变化的话，每五秒只向内核读一次设备列表，每分钟再完整检查一遍，所以闲着的时候几乎不占 CPU。其他文件：
+QforPi 用 Python 3.9 及以上版本的标准库编写，无须编译。安装脚本把程序放在 `/opt/qforpi`，准备 Xray 和分流规则，安装 systemd 服务。配置保存在 `/etc/qforpi`。
 
-```
-qforpi/nodes.py     解析节点，生成 Xray 出站
-qforpi/config.py    生成完整的 Xray 配置
-qforpi/geo.py       读 GeoIP 和 Geosite 文件
-qforpi/rules.py     生成 nftables 规则
-qforpi/system.py    网卡、内核参数、路由，写入规则
-qforpi/netlink.py   直接向内核查询，接收变化通知
-qforpi/failover.py  自动切换节点
-qforpi/names.py     查节点域名的 IP
-qforpi/ra.py        给设备发 IPv6 路由通告，检查有没有生效
-qforpi/dhcp.py      分配 IP
-qforpi/devices.py   单台设备的设置和流量统计
-qforpi/core.py      启动 Xray，测试节点
-qforpi/fetch.py     下载和 DNS 查询
-qforpi/direct.py    管理页打不开时，用命令恢复直连
-qforpi/updates.py   更新订阅、规则和程序
-qforpi/journal.py   事件和错误记录
-qforpi/health.py    CPU、内存、温度和供电
-qforpi/store.py     保存配置，备份和恢复
-qforpi/api.py       管理页的接口
-qforpi/web.py       登录和网页服务
-web/                管理页
-```
+## 从哪里读起
 
-管理页的文字都在 `web/labels.tsv`，每行依次是名称、英文、简体、繁体。
+主循环在 `qforpi/service.py`。它对照已保存的设置和实际运行状态，只更新变化的部分。网络和防火墙变化会触发检查，平时每五秒读取一次设备列表，每分钟再做一次完整检查。
+
+| 文件 | 职责 |
+| --- | --- |
+| `qforpi/nodes.py`、`qforpi/config.py` | 解析节点、校验设置、生成 Xray 出站和完整配置 |
+| `qforpi/geo.py`、`qforpi/rules.py` | 读 GeoIP 和 Geosite 文件，生成 nftables 规则 |
+| `qforpi/system.py`、`qforpi/netlink.py` | 处理网卡、内核参数、路由和防火墙，接收内核通知 |
+| `qforpi/core.py`、`qforpi/failover.py` | 管理 Xray 进程，分批测试、切换和恢复节点 |
+| `qforpi/fetch.py`、`qforpi/names.py` | 下载、DNS 查询、节点探测和节点域名解析 |
+| `qforpi/ra.py` | 发送 IPv6 路由通告，检查设备回包和其他路由器通告的 DNS |
+| `qforpi/dhcp.py`、`qforpi/devices.py` | 分配 IPv4 地址，管理设备规则和流量统计 |
+| `qforpi/direct.py`、`qforpi/updates.py` | 命令行恢复直连，更新订阅、规则和程序 |
+| `qforpi/journal.py`、`qforpi/health.py` | 记录事件和错误，读取 CPU、内存、温度和供电状态 |
+| `qforpi/store.py`、`qforpi/files.py` | 保存设置，备份和恢复，写入文件 |
+| `qforpi/api.py`、`qforpi/web.py`、`web/` | 管理页接口、登录、网页服务和前端 |
+
+管理页文字集中在 `web/labels.tsv`，每行依次是键名、英文、简体中文和繁体中文，用制表符分隔。
+
+### 双栈相关代码
+
+`config.proxy_aaaa` 根据生效的 IPv6 模式、代理 DNS、`proxyAAAA` 和节点探测结果决定是否查询 AAAA。旧配置缺少该字段时使用 `auto`，保留原有的局域网 IPv6 模式。`fetch.has_ipv6` 通过节点并行查询两个 IPv6 目标，收到任一有效 TCP DNS 响应即可。服务会丢弃已经切换节点或进程后的旧结果，自动解析策略改变时可能重新加载 Xray。详见[解析策略](routing.md#代理域名解析)和[自动切换](nodes.md#节点断了自动换)。
 
 ## 测试
 
-单元测试直接运行：
+在仓库根目录运行单元测试和管理页测试。后者需要 Node.js，直接使用内置模块。
 
 ```sh
 python3 -m unittest discover -s tests
+node --check web/app.js
+node tests/panel.js
+bash -n install.sh
 ```
 
-`tests/network.py` 会在本机用网络命名空间搭一个小网络，里面有主路由、两台设备、节点服务器、DNS 和网站，然后真的发数据包过去，看它们从哪里出来。各种协议、分流、IPv6、自动切换、代理出错时断网，还有程序崩溃以后能不能恢复，都会测到。要用 root 运行，先装好 nftables、iptables、radvd、udhcpc、OpenSSL 和 procps，再准备好 Xray。Xray 会用 `qforpi` 这个用户运行，所以不要放在别人读不到的目录里：
+### 本机网络测试
+
+`tests/network.py` 在 Linux 网络命名空间里搭建主路由、两台设备、树莓派网关、节点服务器、DNS 和网站。它发送真实数据包检查出口，覆盖节点协议、分流、DNS、IPv6、自动切换、故障断网和重启恢复。
+
+**只在空闲的 Linux 测试机上运行。** 测试需要 root、网络命名空间、nftables 和 TPROXY 支持，会重建 `q-inet`、`q-router`、`q-pi`、`q-client`、`q-other`。不要与其他网络测试或正在使用的旁路由共用机器。保留 Python 断言，不要使用 `-O` 或 `PYTHONOPTIMIZE`。
+
+1. 安装 Python 3、nftables、iproute2、iptables、radvd、udhcpc、OpenSSL、procps、ca-certificates 和 util-linux。
+2. 准备对应架构的 Xray 可执行文件和包含 `geoip.dat`、`geosite.dat` 的规则目录。版本和下载方法见 [CI 配置](../.github/workflows/ci.yml)。
+3. 如果还没有 `qforpi` 用户，运行 `sudo useradd --system qforpi`。确保这个用户能进入上级目录、执行 Xray、读取规则文件。
+
+运行全套网络测试，或只运行第二条命令中的指定项目。
 
 ```sh
-sudo useradd --system qforpi
 sudo python3 tests/network.py /path/to/xray /path/to/rules
+sudo python3 tests/network.py /path/to/xray /path/to/rules split ipv6 dualstack
 ```
 
-`rules` 目录里放 `geoip.dat` 和 `geosite.dat`。全部跑完要十几分钟，只想测一部分就在后面加名字，比如 `split ipv6`。
+`dualstack` 覆盖三种代理域名解析策略、IPv6 DNS 上游、单个探测目标失效以及停用代理后的状态。内核没有 IPv6 时会跳过相关用例。单次 `throughput` 测试和重复采样的 `tests/soak.py` 共用同一套环境，命令和结果说明见[本机传输测试](hardware.md#本机传输测试)。
 
-GitHub Actions 在 ARM64 和 x86-64 上分别用 Debian 13 跑全套测试，在 x86-64 上用 Debian 11、12 和 Ubuntu 22.04 跑跟系统有关的那几项。`throughput` 单独测一条 VLESS + REALITY + Vision 连接，方法见[机型和性能测试](hardware.md)。
+### 持续集成
 
-Docker 和宿主机共用内核，换容器改不了页大小。`tests/arm-pages.sh` 在 ARM64 上用 QEMU 分别启动 Debian 的 `linux-image-arm64` 和 `linux-image-arm64-16k`。`tests/arm-guest.py` 核对实际页大小和探测并发，用安装时的 Xray 运行用户加载分流规则，再启动探测进程并等待所有套接字就绪。结果在 Actions 运行摘要里。这个测试不模拟树莓派的网卡、供电或固件。
+GitHub Actions 在 ARM64 和 x86-64 上分别用 Debian 13 跑完整网络测试，在 x86-64 的 Debian 11、12 和 Ubuntu 22.04 上跑系统相关的子集。ARM64 还单独跑双栈和短时间重复传输测试。
+
+容器和宿主机共用内核。为覆盖不同页大小，`tests/arm-pages.sh` 用 QEMU 启动 Debian 的 `linux-image-arm64` 和 `linux-image-arm64-16k`。`tests/arm-guest.py` 核对实际页大小和探测并发，用安装时的 Xray 运行用户加载规则，再启动双栈探测进程，等待每个节点的 3 个监听入口就绪。512 MiB 虚拟机检查 4 × 3 个入口，2 GiB 虚拟机检查 8 × 3 个入口。结果见 Actions 运行摘要。虚拟机不会模拟树莓派的网卡、供电和固件。
 
 ## 发布新版本
 
-改 `VERSION`，合并到 `main` 就行。用户检查更新时看的是 `main` 上的 `VERSION`，安装脚本也是从 `main` 下载的，所以不要把没测过的东西放进去。
+1. 将版本号写入 `VERSION`（如 `0.5.0`），在同一次变更中加入 `docs/releases/v0.5.0.md`，文件内包含中英文发布说明。合并前完成测试。
+2. 推送到 `main` 后，CI 等单元测试和所有网络任务通过。只有本次推送改变了 `VERSION`、相应发布说明存在且非空，并且 `main` 的版本号仍与测试版本相同时，才会自动创建对应的标签和 GitHub Release。已有同名标签不会被覆盖。
+3. 核对标签指向测试通过的提交。管理页检查更新仍读取 `main` 上的 `VERSION`，安装命令也从 `main` 下载。合并到主分支后，用户就可能看到更新。
 
-安装时会下载最新的 Xray。如果最新版不兼容，会退回到 `install.sh` 里 `XRAY_TESTED` 写的版本，改这个值之前先用新版 Xray 把网络测试跑一遍。
+首次安装优先尝试最新 Xray，不兼容时会尝试 `install.sh` 中的 `XRAY_TESTED` 版本。调整这个值之前，先用候选版本跑完整网络测试。

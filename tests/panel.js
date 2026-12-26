@@ -86,6 +86,10 @@ async function test(language, i) {
   assert.ok(ids.ipv6Result.textContent.includes(t('dnsOther').replace('%s', 1)));
   assert.equal(traffic.textContent, t('v6_taken'));
   assert.equal(check.textContent, t('check_around'));
+  ids.deviceCount.onclick();
+  assert.ok(check.hidden && !check.textContent && ids.ipv6Result.hidden);
+  await tick();
+  await ids.ipv6Check.onclick();
   const refresh = async () => { await timers.get(3000)(); await tick(); };
   d.ipv6 = 'told';
   await refresh();

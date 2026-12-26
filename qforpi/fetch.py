@@ -183,12 +183,17 @@ V6_WAIT = 2.0
 
 
 def has_ipv6(path, wait=V6_WAIT):
-    """Race the node's TCP DNS tunnels under one deadline. Xray accepts locally even
+    """One answer from any of the public resolvers proves the node can reach IPv6."""
+    return tcp_dns(*config.ipv6_names(path), wait=wait)
+
+
+def tcp_dns(*paths, wait=V6_WAIT):
+    """Race the given TCP DNS tunnels under one deadline. Xray accepts locally even
     when the node has no IPv6, so wait for a complete reply to our question."""
     end = time.monotonic() + wait
     query = os.urandom(2) + QUERY[2:]
     with contextlib.ExitStack() as sockets, selectors.DefaultSelector() as ready:
-        for target in config.ipv6_names(path):
+        for target in paths:
             with contextlib.suppress(OSError):
                 s = sockets.enter_context(socket.socket(socket.AF_UNIX))
                 s.setblocking(False)
@@ -206,10 +211,11 @@ def has_ipv6(path, wait=V6_WAIT):
                     ready.unregister(s)
                     continue
                 data.extend(part)
-                if len(data) < 2 or len(data) < 2 + int.from_bytes(data[:2], 'big'):
+                size = 2 + int.from_bytes(data[:2], 'big')
+                if len(data) < size:
                     continue
                 ready.unregister(s)
-                reply = data[2:2 + int.from_bytes(data[:2], 'big')]
+                reply = data[2:size]
                 if is_reply(reply, query[:2]) and reply[4:6] == query[4:6] and reply[12:len(query)] == query[12:]:
                     return True
     return False

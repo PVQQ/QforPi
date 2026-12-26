@@ -221,7 +221,6 @@ function lock(value) {
   // In bypass mode the lists are exceptions that few people need.
   show('exceptions', el('mode').value !== 'custom');
   if (el('mode').value === 'custom') el('custom').open = true;
-  show('localRow', el('mode').value !== 'global');
   show('failoverHint', el('failover').checked);
   text('strictHint', t({ block: 'strictBlockHint', always: 'strictAlwaysHint' }[el('strict').value] || 'strictOffHint'));
   show('keepDNSRow', state.ownDNS || state.options.keepDNS); show('keepDNSHint', state.ownDNS || state.options.keepDNS);
@@ -412,6 +411,10 @@ let checked = null, checkTimer;
 function clearCheck() {
   clearTimeout(checkTimer);
   checked = null;
+  for (const p of deviceRows.values()) {
+    p.check.textContent = '';
+    p.check.hidden = true;
+  }
   notify('ipv6Result');
 }
 
@@ -500,7 +503,7 @@ function devices() {
   const running = state.status === 'running';
   text('lan6Status', lan6Status());
   show('node6Row', running && state.node6 != null);
-  text('node6Status', t(state.node6 ? 'probePassed' : 'probeFailed'));
+  text('node6Status', t(state.recheck6 ? 'probeRetry' : state.node6 == null ? 'unknown' : state.node6 ? 'probePassed' : 'probeFailed'));
   show('dualRow', running); text('dualStatus', aaaaStatus());
   text('setup6', t(!running ? state.blocked ? 'setupHeld' : 'setupOff'
     : state.options.ipv6 === 'direct' ? 'ipv6DirectHint' : !state.ipv6 ? 'setupNo6'

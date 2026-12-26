@@ -12,6 +12,12 @@ import lab
 import network
 
 
+def cpu_time():
+    with open('/proc/stat') as stat:
+        ticks = [int(n) for n in stat.readline().split()[1:9]]
+    return sum(ticks), ticks[3] + ticks[4]
+
+
 def check_lab():
     if not __debug__:
         raise SystemExit('Assertions must be enabled.')
@@ -29,12 +35,15 @@ def samples(world, seconds, interval):
     started = time.monotonic()
     while True:
         now = time.monotonic()
+        total, idle = cpu_time()
         rate, h = network.transfer(world)
+        after, rest = cpu_time()
+        load = round(100 * (1 - (rest - idle) / (after - total)), 1) if after > total else None
         if world.panel.ok('state')['status'] != 'running':
             raise RuntimeError('Gateway stopped')
         yield {'elapsed_s': round(time.monotonic() - started, 2), 'hardware': h['hardware'],
                'http_mbit_s': round(rate, 1), 'qforpi_rss_bytes': h['self'], 'xray_rss_bytes': h['xray'],
-               'cpu_percent': h['cpu'], 'temperature_c': h['temperature'], 'undervoltage': h['undervoltage'],
+               'cpu_percent': load, 'temperature_c': h['temperature'], 'undervoltage': h['undervoltage'],
                'throttled': h['throttled'], 'warnings': h['trouble'], 'previous_warnings': h['before']}
         if time.monotonic() - started >= seconds:
             return

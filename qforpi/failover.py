@@ -36,33 +36,44 @@ class Failover:
                 except Exception as e:      # try again next time
                     self.svc.journal.error('failover', e)
 
+    def check_live(self, limit, remote):
+        path = self.svc.socket('check')
+        if path:
+            with contextlib.suppress(Failure):
+                ms = fetch.check(path, limit)[0]
+                if not remote or fetch.tcp_dns(self.svc.socket('check-remote')):
+                    return ms
+        return 0
+
     def reachable(self):
+        remote = config.remote6(self.svc.settings)
         for i in range(TRIES):
             if i:
                 self.svc.closing.wait(3)
-            path = self.svc.socket('check')
-            with contextlib.suppress(Failure):
-                if path:
-                    fetch.check(path, PATIENCE)
-                    return True
+            if self.check_live(PATIENCE, remote):
+                return True
         return False
 
-    def probe(self, items, state, ipv6=None):
+    def probe(self, items, state, ipv6=None, check_dns=False):
         """Test nodes. The one in use goes through the running core if its server keeps a
         single session per key, which a second core would take away."""
         svc = self.svc
+        # The manual latency test measures only HTTPS. Failover must also work
+        # with the user's resolver, regardless of the LAN's address families.
+        remote = config.remote6(state.settings) if check_dns else ''
         # Subscriptions can carry the same node with different group prefixes.
         live = svc.live_id().rpartition(':')[2]
         shared = {i for i, n in enumerate(items) if n['id'].rpartition(':')[2] == live and nodes.shares_connection(n)}
-        if not shared:
-            return core.probe(items, state.pins, state.settings['local'], ipv6=ipv6)
-        path, ms = svc.socket('check'), 0
-        if path:
-            with contextlib.suppress(Failure):
-                ms = fetch.check(path, 6)[0]
         rest = [n for i, n in enumerate(items) if i not in shared]
-        times = iter(core.probe(rest, state.pins, state.settings['local'], ipv6=ipv6) if rest else [])
-        return [ms if i in shared else next(times) for i in range(len(items))]
+        times = core.probe(rest, state.pins, state.settings['local'], ipv6=ipv6, remote=remote) if rest else []
+        if not shared:
+            return times
+        ms = self.check_live(6, remote)
+        if ms and ipv6 is not None and svc.node6:
+            ipv6.update(items[i]['id'] for i in shared)
+        for i in sorted(shared):
+            times.insert(i, ms)
+        return times
 
     def look_after(self, state, have):
         svc, chosen, standby = self.svc, state.node, self.standby
@@ -81,13 +92,14 @@ class Failover:
         order += state.all()
         order = [n for n in order if not (n['id'] in seen or seen.add(n['id']))]
         width = core.probe_width()
-        prefer6 = svc.mode6 == 'proxy' and state.settings['proxyAAAA'] != 'ipv4'
+        # When an IPv6 resolver is required, every passing node already reaches IPv6.
+        prefer6 = svc.mode6 == 'proxy' and state.settings['proxyAAAA'] != 'ipv4' and not config.remote6(state.settings)
         for i in range(0, len(order), width):
             if not same():
                 return
             batch = order[i:i + width]
             ipv6 = set() if prefer6 else None
-            passed = [n for n, ms in zip(batch, self.probe(batch, state, ipv6)) if ms]
+            passed = [n for n, ms in zip(batch, self.probe(batch, state, ipv6, check_dns=True)) if ms]
             if not passed:
                 continue
             if not same():
@@ -110,18 +122,24 @@ class Failover:
 
     def come_back(self, state, same):
         svc = self.svc
-        ms = self.probe([state.node], state)[0]
+        target = min(STEADY << min(max(self.failures, 1) - 1, 8), MAX_STEADY)
+        # Verify both paths on the final recovery check. A hot switch retains
+        # the resolver and firewall, so their policy must fit the new node.
+        verify = self.steady + 1 >= target and svc.mode6 == 'proxy' and svc.node6 is not None
+        ipv6 = set() if verify else None
+        ms = self.probe([state.node], state, ipv6, check_dns=True)[0]
         if not same():
             return
         self.steady = self.steady + 1 if ms else 0
-        if self.steady < min(STEADY << min(max(self.failures, 1) - 1, 8), MAX_STEADY):
+        if self.steady < target:
             return
         c, net = svc.core, svc.net
         want = svc.fingerprint(state, state.node, net)
         settings = {**state.settings, 'dnsTCP': svc.settings['dnsTCP']}
         # A switch keeps connections alive. A node that drops UDP DNS needs a new start, which
         # finds that out.
-        if (c and c.switch(lambda turn: config.node_outbounds(state.node, settings, state.pins, svc.mode6, turn)) and
+        matches = not verify or (state.node['id'] in ipv6) == svc.node6
+        if (matches and c and c.switch(lambda turn: config.node_outbounds(state.node, settings, state.pins, svc.mode6, turn)) and
                 (svc.dns != 'udp' or fetch.udp_dns(('127.0.0.1', config.PROBE_DNS))) and same()):
             svc.live, svc.have = state.node, want
             svc.ask_ipv6_again()

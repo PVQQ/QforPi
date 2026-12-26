@@ -31,6 +31,16 @@ class Api:
 
     # The whole picture
 
+    def current_net(self):
+        """The service retains the previous network while waiting for a gateway."""
+        return None if self.svc.why else self.svc.net
+
+    def current_status(self):
+        svc = self.svc
+        if svc.status == 'running' and svc.why:
+            return 'ownGateway' if svc.why == 'ownGateway' else 'waiting'
+        return svc.status
+
     def summary(self, state=None, **more):
         svc, state = self.svc, state or self.store.look()
         rows, groups, known = [], [], set()
@@ -40,22 +50,24 @@ class Api:
             rows += [row(n, g['id']) for n in g['nodes']]
         rows += [row(n, 'manual') for n in state.manual]
         known = {r['id'] for r in rows}
-        live = svc.live if svc.status == 'running' else None
+        net, status = self.current_net(), self.current_status()
+        running = status == 'running'
+        live = svc.live if running else None
         standby = live['id'] if live and live['id'] != state.node.get('id') else ''
         # What is in use may have left its subscription.
         for n in (state.node, live):
             if n and n['id'] not in known:
                 rows.append(row(n, 'snapshot', snapshot=True))
                 known.add(n['id'])
-        net, running = svc.net, svc.status == 'running'
         six = self.active_ipv6(state)
         return {
-            'version': VERSION, 'core': core.version(), 'status': svc.status, 'detail': svc.detail,
+            'version': VERSION, 'core': core.version(), 'status': status, 'detail': svc.detail,
             'blocked': svc.blocked, 'broken': self.store.broken, 'enabled': state.enabled, 'options': state.settings,
             'active': state.node.get('name', ''), 'standby': standby, 'groups': groups, 'nodes': rows,
             'geo': updates.rules_info(state), 'customGeo': bool(service.slot(state)), 'upgrade': updates.progress(),
-            'dns': svc.dns if running else '', 'ipv6': six, 'ownDNS': svc.own_dns,
+            'dns': svc.dns if running else '', 'ipv6': six, 'ownDNS': bool(net and svc.own_dns),
             'node6': svc.node6 if six in ('proxy', 'node') else None, 'dual': svc.dual if running else None,
+            'recheck6': six == 'proxy' and svc.missed6,
             'net': {'dev': net.dev, 'addr': net.addr, 'prefix': net.prefix, 'router': net.router,
                     'ipv6': bool(net.routed6 and net.global6 and net.link6)} if net else None,
             'devices': self.device_rows(state, six), 'dhcp': {**state.dhcp, 'running': svc.dhcp.running, 'error': svc.dhcp.error, 'other': svc.dhcp.other,
@@ -63,7 +75,7 @@ class Api:
 
     def active_ipv6(self, state):
         """The core may keep its listeners during a network change or a restart."""
-        svc, net = self.svc, self.svc.net
+        svc, net = self.svc, self.current_net()
         return svc.six if svc.status == 'running' and net and svc.addressing(state, net) else ''
 
     def device_rows(self, state, six):
@@ -71,7 +83,7 @@ class Api:
         own, or some traffic today."""
         svc = self.svc
         online = {}
-        for mac, ip in svc.clients:
+        for mac, ip in svc.clients if self.current_net() else ():
             online.setdefault(mac, ip)
         usage, leases = svc.traffic.usage(), svc.dhcp.leases
         here = svc.sends_ipv6() if six else set()
@@ -86,14 +98,16 @@ class Api:
         return rows
 
     def dhcp_range(self, state):
+        net = self.current_net()
         try:
-            return [str(ip) for ip in dhcp.pool(self.svc.net, state.dhcp['from'], state.dhcp['to'])] if self.svc.net else []
+            return [str(ip) for ip in dhcp.pool(net, state.dhcp['from'], state.dhcp['to'])] if net else []
         except Failure:
             return []
 
     def do_state(self, request):
-        if request.get('watch') is True:
-            self.svc.traffic.sample(self.svc.net, self.svc.clients, service.clock_ready())
+        net = self.current_net()
+        if request.get('watch') is True and net:
+            self.svc.traffic.sample(net, self.svc.clients, service.clock_ready())
         return self.summary()
 
     # Settings
@@ -391,10 +405,11 @@ class Api:
         return {'ms': ms, 'http': status, 'tls': tls}
 
     def do_dnsCheck(self, request):
-        if self.svc.status != 'running' or not self.svc.net:
+        net = self.current_net()
+        if self.svc.status != 'running' or not net:
             raise Failure('dnsFail')
         start = time.monotonic()
-        found = fetch.addresses(fetch.udp_dns((self.svc.net.addr, config.RESOLVER), 2, 4))
+        found = fetch.addresses(fetch.udp_dns((net.addr, config.RESOLVER), 2, 4))
         if not found:
             raise Failure('dnsFail')
         return {'ms': int((time.monotonic() - start) * 1000), 'address': found[0], 'count': len(found)}
@@ -405,11 +420,11 @@ class Api:
         svc, diagnose = self.svc, request.get('diagnose') is True
 
         def context():
-            net = svc.net
+            net = self.current_net()
             return (svc.asked, svc.status, svc.six, svc.live_id(), net and (net.key(), net.link6, tuple(net.global6)))
 
         with self.checking:
-            before, state, net = context(), self.store.look(), svc.net
+            before, state, net = context(), self.store.look(), self.current_net()
             six = self.active_ipv6(state)
             if not six and not diagnose:
                 raise Failure('ipv6Off')
@@ -421,7 +436,7 @@ class Api:
             if diagnose:
                 # Repeated checks listen passively. No solicitation during regular polling.
                 now = time.monotonic()
-                solicit = now >= self.next_solicitation
+                solicit = bool(net and net.link6 and now >= self.next_solicitation)
                 if solicit:
                     self.next_solicitation = now + 30
                 reply['rdnss'] = ra.other_dns(net, solicit) if net else None
@@ -440,9 +455,9 @@ class Api:
     def do_report(self, request):
         """For bug reports, so without addresses, names or keys."""
         svc, state = self.svc, self.store.look()
-        s, net = state.settings, svc.net
+        s, net, status = state.settings, self.current_net(), self.current_status()
         h = self.do_health(request)
-        board, flags = h['hardware'], h['throttled']
+        board, flags, six = h['hardware'], h['throttled'], self.active_ipv6(state)
         known = lambda v: 'unknown' if v is None else v
         try:
             tables = ','.join(sorted(system.tables()))
@@ -454,16 +469,18 @@ class Api:
                  'system=%s kernel=%s machine=%s page_size=%s' % (system_name.get('PRETTY_NAME', '').strip('"'), os.uname().release,
                                                                   known(board['machine']), known(board['pageSize'])),
                  'aes=%s pmull=%s' % (known(board['aes']), known(board['pmull'])),
-                 'state=%s mode=%s udp=%s quic=%s' % (svc.status, s['mode'], s['udp'], config.allows_quic(s)),
+                 'state=%s mode=%s udp=%s quic=%s' % (status, s['mode'], s['udp'], config.allows_quic(s)),
                  'protocol=%s transport=%s security=%s' % ((svc.live or {}).get('type', 'none'), (svc.live or {}).get('net', '-'), (svc.live or {}).get('security', '-')),
-                 'proxy_dns=%s own_dns=%s resniff=%s' % (svc.dns or 'none', svc.own_dns, s['resniff']),
-                 'ipv6=%s ipv6_rules=%s' % (s['ipv6'], self.active_ipv6(state) or 'none'),
-                 'proxy_aaaa=%s proxy_aaaa_active=%s node_ipv6=%s' % (
-                     s['proxyAAAA'], known(svc.dual if svc.status == 'running' else None),
-                     known(svc.node6 if self.active_ipv6(state) in ('proxy', 'node') else None)),
+                 'proxy_dns=%s own_dns=%s resniff=%s' % ((svc.dns or 'none') if status == 'running' else 'none', known(net and svc.own_dns), s['resniff']),
+                 'ipv6=%s ipv6_rules=%s' % (s['ipv6'], six or 'none'),
+                 'proxy_aaaa=%s proxy_aaaa_active=%s node_ipv6=%s recheck_ipv6=%s' % (
+                     s['proxyAAAA'], known(svc.dual if status == 'running' else None),
+                     known(svc.node6 if six in ('proxy', 'node') else None), six == 'proxy' and svc.missed6),
                  # The name of an adapter can hold its address.
                  'network=%s ipv6_router=%s ipv6_global=%s' % (re.sub('[0-9a-f]{12}', '*', net.dev) if net else 'none', bool(net and net.routed6), bool(net and net.global6)),
-                 'devices=%d ipv6_told=%d ipv6_here=%d ipv6_failed=%d' % (len(svc.clients), len(svc.advertiser.told), len(svc.sends_ipv6()), len(svc.advertiser.failed)),
+                 'devices=%d ipv6_told=%d ipv6_here=%d ipv6_failed=%d' % (
+                     len(svc.clients) if net else 0, len(svc.advertiser.told) if net else 0,
+                     len(svc.sends_ipv6()) if net else 0, len(svc.advertiser.failed) if net else 0),
                  'strict=%s blocked=%s node_names=%d looked_up=%d' % (s['strict'], svc.blocked, len(svc.names.due), len(svc.names.known)),
                  'device_rules=%d dhcp=%s leases=%d other_dhcp=%s' % (len(state.devices), svc.dhcp.running, len(svc.dhcp.leases), bool(svc.dhcp.other)),
                  'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % tables,

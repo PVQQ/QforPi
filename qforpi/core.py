@@ -179,15 +179,15 @@ def probe_width():
     return min(2 * max(1, cpus), 4 if 0 < memory()[0] <= SMALL_MEMORY else 8)
 
 
-def probe(items, pins, dns, limit=6, ipv6=None):
+def probe(items, pins, dns, limit=6, ipv6=None, remote=''):
     """Open a page through each node at the same time. Return the milliseconds that
-    took, or 0 for a node that failed. If given a set, add the IDs that also reach
-    IPv6 through the same outbound."""
+    took, or 0 if the page or a required remote resolver was unreachable. If given
+    a set, add the IDs that also pass the general IPv6 test."""
     if not probing.acquire(timeout=20):
         raise Failure('busy')
     try:
         try:
-            return run_probe(items, pins, dns, limit, ipv6)
+            return run_probe(items, pins, dns, limit, ipv6, remote)
         except Failure:
             # One node that Xray refuses must not hide the others.
             if len(items) == 1:
@@ -195,7 +195,7 @@ def probe(items, pins, dns, limit=6, ipv6=None):
         out = []
         for n in items:
             try:
-                out += run_probe([n], pins, dns, limit, ipv6)
+                out += run_probe([n], pins, dns, limit, ipv6, remote)
             except Failure:
                 out.append(0)
         return out
@@ -203,8 +203,10 @@ def probe(items, pins, dns, limit=6, ipv6=None):
         probing.release()
 
 
-def run_probe(items, pins, dns, limit, ipv6=None):
-    core = Core(lambda sockets: config.build_probe(items, sockets, pins, dns, ipv6 is not None), '')
+def run_probe(items, pins, dns, limit, ipv6=None, remote=''):
+    # An answer from one of our usual targets also settles the general IPv6 test.
+    check6 = ipv6 is not None and remote not in config.V6_PROBES
+    core = Core(lambda sockets: config.build_probe(items, sockets, pins, dns, check6, remote), '')
     out = [0] * len(items)
     six = [False] * len(items)
     try:
@@ -213,12 +215,15 @@ def run_probe(items, pins, dns, limit, ipv6=None):
         def one(i):
             path = '%s/%d' % (core.dir, i)
             with contextlib.suppress(Failure):
-                out[i] = fetch.check(path, limit)[0]
+                ms = fetch.check(path, limit)[0]
+                if remote and not fetch.tcp_dns(path + '-remote'):
+                    return
+                out[i] = ms
                 if ipv6 is not None:
-                    six[i] = fetch.has_ipv6(path + '-6')
+                    six[i] = not check6 or fetch.has_ipv6(path + '-6')
 
         threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(items))]
-        end = time.monotonic() + limit + (fetch.V6_WAIT if ipv6 is not None else 0) + 2
+        end = time.monotonic() + limit + (bool(remote) + check6) * fetch.V6_WAIT + 2
         for t in threads:
             t.start()
         for t in threads:

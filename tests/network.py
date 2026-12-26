@@ -106,12 +106,12 @@ def expect(name, got, want):
 
 
 class World:
-    def __init__(self, xray, rules, udp_dns=True, ipv6=SIX):
+    def __init__(self, xray, rules, udp_dns=True, ipv6=SIX, advertise_dns=False):
         self.expected = set()       # errors that a test brings about
         self.folder = f = tempfile.mkdtemp(prefix='qforpi-test-')
         os.chmod(f, 0o755)
         self.xray, self.ipv6 = xray, ipv6
-        lab.build(f, ipv6)
+        lab.build(f, ipv6, advertise_dns)
         lab.certificates(f)
         os.makedirs(f + '/www')
         self.internet = lab.spawn('inet', sys.executable, HERE + '/lab.py', 'internet', f, *([] if udp_dns else ['no-udp-dns']),
@@ -1251,6 +1251,18 @@ def test_dualstack(w):
     p, c = w.panel, w.client
     s = w.use('vless reality vision')
     expect('defaults to automatic dual stack', (s['options']['proxyAAAA'], s['node6'], s['dual']), ('auto', True, True))
+    for _ in range(3):
+        r = p.ok('ipv6Check', diagnose=True)
+        if r['rdnss'] is not None:
+            break
+    expect('the router is advertising another resolver', r['rdnss'], 1)
+    pid = lab.ns('pi', 'pgrep -u qforpi xray')
+    lab.ns('pi', 'ip route del default')
+    s = p.wait('waiting', limit=20)
+    expect('route loss clears live status', (s['net'], s['ipv6'], s['node6'], s['dual']), (None, '', None, None))
+    lab.ns('pi', 'ip route add default via 192.168.1.1')
+    p.wait()
+    expect('a short outage keeps the gateway process', lab.ns('pi', 'pgrep -u qforpi xray'), '^' + pid.strip() + '$')
     query = "lookup('www.example.com', 28), lookup('www.baidu.com', 28)"
     both = '^%s %s$' % (lab.SITE6, lab.MAINLAND6)
     expect('AAAA for proxied and direct names', c(query), both)
@@ -1275,6 +1287,15 @@ def test_dualstack(w):
     expect('explicit dual stack uses both DNS families', c(query), both)
     p.apply(ipv6='block')
     expect('block overrides dual stack', c(query), '^none 0 none 0$')
+    p.apply(ipv6='proxy', proxyAAAA='auto', mode='custom', fallback='direct', proxy='')
+    expect('direct-only LAN has a route', w.until_told(), True)
+    mac = next(d['mac'] for d in p.ok('state')['devices'] if d['ip'] == lab.CLIENT)
+    v6 = "web('%s')" % lab.SITE6
+    expect('direct-only without node IPv6', c(v6), '^2001:470:')
+    p.ok('device', mac=mac, mode='proxy')
+    expect('a forced proxy cannot use direct IPv6', c(v6), '^refused$')
+    p.ok('device', mac=mac, mode='')
+    expect('removing the force restores direct IPv6', c(v6), '^2001:470:')
     s = p.ok('stop')
     expect('no live IPv6 claim while stopped', (s['ipv6'], s['dual'], s['node6']), ('', None, None))
 
@@ -1396,7 +1417,7 @@ def main():
             print('skip ipv6: this kernel has none')
             continue
         print('== ' + name, flush=True)
-        w = World(xray, rules, udp_dns=name != 'no_udp_dns', ipv6=SIX and name != 'crowd')
+        w = World(xray, rules, udp_dns=name != 'no_udp_dns', ipv6=SIX and name != 'crowd', advertise_dns=name == 'dualstack')
         try:
             tests[name](w)
         except (AssertionError, KeyError, TypeError, OSError) as e:

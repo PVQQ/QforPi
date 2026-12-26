@@ -53,8 +53,8 @@ boot() {
 
 kernel arm64
 kernel arm64-16k
-echo '| QEMU RAM (MiB) | Page (bytes) | Probe listeners | GOMEMLIMIT | Xray RSS (MiB) |'
-echo '| ---: | ---: | ---: | ---: | ---: |'
+echo '| QEMU RAM (MiB) | Page (bytes) | Nodes | Probe listeners | GOMEMLIMIT | Xray RSS (MiB) |'
+echo '| ---: | ---: | ---: | ---: | ---: | ---: |'
 boot arm64 2048 4096 8
 boot arm64-16k 2048 16384 8
 boot arm64 512 4096 4

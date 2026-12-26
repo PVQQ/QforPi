@@ -164,7 +164,7 @@ newPassword	New password	新密码	新密碼
 savePassword	Save password	保存密码	儲存密碼
 passwordSaved	Password changed. Other devices have to sign in again.	密码已修改，其他设备需要重新登录。	密碼已修改，其他裝置需要重新登入。
 devices	Devices	设备	裝置
-deviceCount	%s seen in the last 15 min	近 15 分钟见到 %s 台	近 15 分鐘見到 %s 台
+deviceCount	%s seen recently	近期见到 %s 台	近期見到 %s 台
 system	System	系统	系統
 network	Network & rules	网络与规则	網路與規則
 noNode	No node selected	尚未选择节点	尚未選擇節點
@@ -223,7 +223,7 @@ mask	Subnet mask	子网掩码	子網路遮罩
 gateway	Gateway / router	网关 / 路由器	閘道 / 路由器
 setup6	The Pi sends IPv6 router advertisements to devices using this gateway, except those set to Always direct. Check how each device responds above.	树莓派向使用本机网关的设备发送 IPv6 路由通告，「全部直连」的设备除外。可用上方按钮检查设备的回应。	樹莓派向使用本機閘道的裝置傳送 IPv6 路由通告，「全部直連」的裝置除外。可用上方按鈕檢查裝置的回應。
 setupNo6	The Pi has no usable LAN IPv6 route or address. A device may still get IPv6 from another router.	本机没有可用的 IPv6 路由或地址，设备仍可能通过其他路由使用 IPv6。	本機沒有可用的 IPv6 路由或位址，裝置仍可能透過其他路由使用 IPv6。
-deviceHint	Devices seen using the Pi over IPv4 in the last 15 minutes come first. IPv6 traffic seen here may have been blocked or sent directly.	近 15 分钟有 IPv4 流量经过本机的设备排在前面。本机收到的 IPv6 流量可能被拦截，也可能按规则直连。	近 15 分鐘有 IPv4 流量經過本機的裝置排在前面。本機收到的 IPv6 流量可能被攔截，也可能依規則直連。
+deviceHint	Devices with recent IPv4 activity come first. IPv6 traffic seen here may have been blocked or sent directly.	近期有 IPv4 记录的设备排在前面。本机收到的 IPv6 流量可能被拦截，也可能按规则直连。	近期有 IPv4 記錄的裝置排在前面。本機收到的 IPv6 流量可能被攔截，也可能依規則直連。
 safeLog	The report contains versions, states, recent actions and counters. Addresses, node details and browsing history are excluded.	日志包含版本、运行状态、近期操作和计数，不含地址、节点信息或浏览记录。	日誌包含版本、執行狀態、近期操作和計數，不含位址、節點資訊或瀏覽紀錄。
 upgradeNow	Update	升级	升級
 upgradeFound	A new version is available.	有新版本可以升级。	有新版本可以升級。
@@ -396,6 +396,7 @@ aaaaUnused	Proxy DNS is off	未使用代理 DNS	未使用代理 DNS
 node6	Node IPv6 test	节点 IPv6 测试	節點 IPv6 測試
 probePassed	Passed	通过	通過
 probeFailed	Failed	未通过	未通過
+probeRetry	No reply, awaiting retest	本次未通过，等待复测	本次未通過，等待複測
 inactive	Proxy inactive	代理未运行	代理未執行
 ipv6Held	Failure protection active	故障保护中	故障保護中
 ipv6Routing	Routing rules active	分流规则已启用	分流規則已啟用

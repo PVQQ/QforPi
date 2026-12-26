@@ -220,7 +220,7 @@ def tunnel(tag, listen, at=None, **settings):
 def proxy_aaaa(s, six, node6):
     """Direct names have their own policy. Only managed networks get proxied AAAA."""
     return (six == 'proxy' and proxy_dns(s) != 'off' and
-            (s['proxyAAAA'] == 'dual' or s['proxyAAAA'] == 'auto' and node6))
+            (s['proxyAAAA'] == 'dual' or s['proxyAAAA'] == 'auto' and bool(node6)))
 
 
 def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=False):
@@ -241,6 +241,9 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=F
     if transport == 'udp':
         # Asked once at the start, before any traffic is taken over.
         inbounds.append(tunnel('check-dns', '127.0.0.1', PROBE_DNS, address=s['remote'], port=53, network='udp'))
+    check_remote = remote6(s)
+    if check_remote:
+        inbounds.append(tunnel('check-remote', sockets + '/check-remote', address=s['remote'], port=53, network='tcp'))
     if six:
         inbounds.append(tunnel('resolver6', OWN6, RESOLVER, address='1.1.1.1', port=53, network='tcp,udp'))
     if six == 'proxy':
@@ -275,7 +278,7 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=F
     # Lookups that Xray makes itself carry the tag of their resolver. These rules come
     # before any that go by destination.
     tag(['resolver', 'resolver6'], 'dns')
-    tag(['relay', 'check', *ipv6_names()], 'proxy')
+    tag(['relay', 'check', *ipv6_names()] + (['check-remote'] if check_remote else []), 'proxy')
     tag(['check-dns', 'foreign-dns'], via_dns)
     tag(['local-dns'], 'direct')
     routes.append({'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'})
@@ -346,14 +349,22 @@ def ipv6_listeners(sockets, name='check6'):
             for tag, address in zip(ipv6_names(name), V6_PROBES)]
 
 
-def build_probe(items, sockets, pins=None, dns='223.5.5.5', ipv6=False):
-    """The HTTPS test and optional IPv6 tests of each node share its one outbound."""
+def remote6(s):
+    """An IPv6 resolver that the node has to reach even for IPv4 lookups."""
+    return s['remote'] if ':' in s['remote'] and proxy_dns(s) != 'off' else ''
+
+
+def build_probe(items, sockets, pins=None, dns='223.5.5.5', ipv6=False, remote=''):
+    """Each node's HTTPS and DNS tests share its one outbound."""
     inbounds, outbounds = [], []
     # Without this, looking up the server of a node would lead through a node.
     routes = [{'type': 'field', 'inboundTag': ['local-dns'], 'outboundTag': 'direct'}]
     for i, n in enumerate(items):
         name = str(i)
         checks = [tunnel(name, '%s/%s' % (sockets, name), address='www.google.com', port=443, network='tcp')]
+        if remote:
+            tag = name + '-remote'
+            checks.append(tunnel(tag, sockets + '/' + tag, address=remote, port=53, network='tcp'))
         if ipv6:
             checks += ipv6_listeners(sockets, name + '-6')
         inbounds.extend(checks)

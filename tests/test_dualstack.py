@@ -63,3 +63,44 @@ class DualStack(unittest.TestCase):
                     self.assertEqual(restart.call_args.args[-1], ok)
                     svc.dual = ok
             self.assertEqual(restart.call_count, 2)
+
+    def test_switch_does_not_serve_unverified_aaaa(self):
+        from qforpi import config, service, store, system
+
+        net = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'x', 'fe80::1', ['2001:db8::5'], True)
+        for passes in (True, False):
+            svc, state = service.Service(Mock(), 8866), store.State()
+            state.settings.update(mode='global', dnsTCP=True)
+            svc.net, svc.core, svc.rules, svc.dual = net, Mock(), ('live',), True
+            svc.names, svc.write_rules, svc.set_status = Mock(), Mock(), Mock()
+            policies = []
+
+            def start(state, node, net, settings, mode, names, node6):
+                svc.dual = config.proxy_aaaa(settings, mode, node6)
+                policies.append(svc.dual)
+                svc.core = Mock(dir='/test')
+
+            with patch.object(svc, 'start_core', start), patch.object(system, 'widen'), \
+                    patch.object(system, 'own_address', return_value=True), patch.object(system, 'policy_routes', return_value=True), \
+                    patch.object(service.fetch, 'has_ipv6', return_value=passes):
+                svc.launch(state, {}, net, 'new')
+            self.assertEqual(policies, [False, True] if passes else [False])
+            self.assertIs(svc.node6, passes)
+
+    def test_direct_only_rules_follow_forced_devices(self):
+        from qforpi import service, store, system
+        net = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'x', 'fe80::1', ['2001:db8::5'], True)
+        svc = service.Service(Mock(), 8866)
+        svc.mode6, svc.node6, svc.settings, svc.dns = 'proxy', False, store.State().settings, 'off'
+        svc.settings.update(mode='custom', fallback='direct')
+        mac = '02:00:00:00:00:01'
+        with patch.object(system, 'replace', return_value='') as replace:
+            for always in ([], [mac], []):
+                svc.write_rules(net, set(), always, [])
+                rules = replace.call_args.args[1]
+                if always:
+                    self.assertIn('ether saddr != ', rules)
+                    self.assertIn('meta nfproto ipv6 meta l4proto tcp reject', rules)
+                else:
+                    self.assertEqual(svc.six, 'proxy')
+                    self.assertNotIn('meta nfproto ipv6 meta l4proto tcp reject', rules)

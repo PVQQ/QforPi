@@ -323,8 +323,8 @@ class Service:
             return
         if not net:
             # The rules and the listeners outlast a cable that is out for a while.
+            self.set_status('ownGateway' if self.why == 'ownGateway' else 'waiting')
             if not self.core or self.why == 'ownGateway':
-                self.set_status('ownGateway' if self.why == 'ownGateway' else 'waiting')
                 if self.core or self.rules is not None:
                     self.halt(hold=strict)
             if strict:
@@ -447,10 +447,11 @@ class Service:
             raise Failure('firewall', 'ip -6 addr')
         names = self.follow_names(state, node, read)
         self.names.wait(node.get('host', ''), 2)
-        # Xray loads the DNS query strategy at startup. Use the likely policy
-        # for the first start, then verify the node before announcing a route.
+        # Only preconfigure AAAA when the holding firewall already blocks DNS.
+        # While switching nodes existing clients could still reach this listener.
         ready = bool(self.addressing(state, net))
-        start = lambda: self.start_core(state, node, net, s, six, names, ready)
+        initial = ready and self.held is not None
+        start = lambda: self.start_core(state, node, net, s, six, names, initial)
         start()
         self.dns = config.proxy_dns(s)
         # A node that drops UDP DNS would delay every lookup. Find out before taking over
@@ -464,7 +465,8 @@ class Service:
         self.settings, self.mode6 = s, six
         self.asked6 = time.monotonic()
         always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
-        self.node6 = six == 'proxy' and fetch.has_ipv6(self.core.dir + '/check6')
+        self.node6 = (fetch.has_ipv6(self.core.dir + '/check6')
+                      if six == 'proxy' and (self.dns != 'off' or always) else None)
         self.missed6 = False
         if self.dual != config.proxy_aaaa(s, six, self.node6 and ready):
             self.start_core(state, node, net, s, six, names, self.node6 and ready)
@@ -496,7 +498,12 @@ class Service:
         ports = [(config.RESOLVER, 'tcp'), (config.RESOLVER, 'udp')] + ([(config.RESOLVER, 'udp6')] if six else [])
         for port in (config.TPROXY, config.EVERYTHING):
             ports += [(port, 'tcp')] + ([(port, 'udp')] if s['udp'] else []) + ([(port, 'tcp6')] if six == 'proxy' else [])
-        c.wait(['check', 'relay', 'api'] + (config.ipv6_names() if six == 'proxy' else []), ports)
+        listeners = ['check', 'relay', 'api']
+        if six == 'proxy':
+            listeners.extend(config.ipv6_names())
+        if config.remote6(s):
+            listeners.append('check-remote')
+        c.wait(listeners, ports)
         self.dual = config.proxy_aaaa(s, six, node6)
 
     def look_for_ipv6(self, c, turn, node):
@@ -509,6 +516,7 @@ class Service:
 
     def ask_ipv6_again(self):
         self.asked6 = LONG_AGO
+        self.missed6 = False
 
     def refresh_ipv6(self, state, net, now):
         while self.results6:
@@ -533,7 +541,8 @@ class Service:
             self.start_core(state, self.live, net, self.settings, self.mode6, self.hosts, available)
 
     def write_rules(self, net, servers, always, never):
-        self.six = {'proxy': 'proxy' if self.node6 else 'node'}.get(self.mode6, self.mode6)
+        needs_node = self.dns != 'off' or bool(always)
+        self.six = 'node' if self.mode6 == 'proxy' and needs_node and not self.node6 else self.mode6
         want = (net.key(), self.six, self.own_dns and self.settings['keepDNS'], always, never)
         if want == self.rules and servers == self.sent:
             return
@@ -555,7 +564,12 @@ class Service:
                 raise Failure('firewall', 'ip rule')
         always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
         if self.mode6 == 'proxy':
-            self.refresh_ipv6(state, net, now)
+            if self.dns == 'off' and not always:
+                # A direct-only network has no reason to contact a proxy.
+                self.node6, self.missed6, self.asked6 = None, False, LONG_AGO
+                self.results6.clear()
+            else:
+                self.refresh_ipv6(state, net, now)
         if state is not self.seen_state or self.seen_live is not self.live:
             # Subscriptions can bring new nodes, and those have names.
             self.follow_names(state, self.live, read_rules(state))

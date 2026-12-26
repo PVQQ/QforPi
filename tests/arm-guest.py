@@ -15,12 +15,14 @@ def main(ram, page, width):
     error = core.test(config.build_rules_test({'proxy': '', 'direct': ''}), RULES)
     assert not error, error
     items = [nodes.parse('trojan://test@example.com:443')] * width
-    proxy = core.Core(lambda path: config.build_probe(items, path), RULES)
+    proxy = core.Core(lambda path: config.build_probe(items, path, ipv6=True), RULES)
     try:
-        proxy.wait([str(i) for i in range(width)], limit=90)
+        listeners = [i['tag'] for i in proxy.config['inbounds']]
+        assert len(listeners) == width * (1 + len(config.V6_PROBES))
+        proxy.wait(listeners, limit=90)
         rss = health.resident(proxy.process.pid)
         assert proxy.alive and rss > 0
-        print('| %d | %d | %d | %s | %.1f |' % (ram, page, width, budget or 'default', rss / 2**20))
+        print('| %d | %d | %d | %d | %s | %.1f |' % (ram, page, width, len(listeners), budget or 'default', rss / 2**20))
     finally:
         proxy.stop()
 

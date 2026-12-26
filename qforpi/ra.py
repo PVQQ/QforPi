@@ -197,8 +197,8 @@ def other_dns(net, solicit):
 
 def ping(targets, source, dev, wait=1.0):
     """Ask several addresses for a sign of life, from one of our own. Return those that
-    have answered."""
-    found = set()
+    have answered, or None if this Pi could not run the test."""
+    found, sent = set(), set()
     number = os.urandom(2)
     try:
         with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as s:
@@ -210,19 +210,20 @@ def ping(targets, source, dev, wait=1.0):
                 for a in targets:
                     try:
                         s.sendto(b'\x80\0\0\0' + number + b'\0' + bytes([turn]) + b'QforPi', (a, 0, 0, index if a.startswith('ff') else 0))
+                        sent.add(a)
                     except OSError:
                         continue
                 while time.monotonic() - start < wait * (turn + 1) / 2:
                     s.settimeout(max(0.01, start + wait * (turn + 1) / 2 - time.monotonic()))
                     try:
                         data, peer = s.recvfrom(1500)
-                    except OSError:
+                    except socket.timeout:
                         break
                     if data[:1] == b'\x81' and data[4:6] == number:
                         found.add(peer[0].partition('%')[0])
     except OSError:
-        pass
-    return found
+        return None
+    return found if sent == set(targets) else None
 
 
 def check(net, macs):
@@ -234,14 +235,16 @@ def check(net, macs):
     if not net.global6 or not macs:
         return out
     # Their addresses for the internet are only known after they have answered from there.
-    ping(ping(['ff02::1'], net.global6[0], net.dev), net.global6[0], net.dev, 0.6)
+    ping(ping(['ff02::1'], net.global6[0], net.dev) or (), net.global6[0], net.dev, 0.6)
     near = [ipaddress.ip_network(n) for n in net.near6 if not n.startswith(('fe80', config.OWN6))]
     addresses = {a: mac for a, mac in system.neighbours(net).items()
                  if ':' in a and mac in out and any(ipaddress.ip_address(a) in n for n in near)}
     direct, through = (ping(list(addresses), source, net.dev) for source in (net.global6[0], config.OWN6))
+    if through is None:
+        return out
     for a, mac in addresses.items():
         if a in through:
             out[mac] = True
-        elif a in direct and out[mac] is None:
+        elif direct and a in direct and out[mac] is None:
             out[mac] = False
     return out

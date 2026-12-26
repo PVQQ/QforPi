@@ -43,7 +43,7 @@ def spawn(space, *args, **kw):
     return subprocess.Popen(['ip', 'netns', 'exec', 'q-' + space, *args], **kw)
 
 
-def build(folder, ipv6=True):
+def build(folder, ipv6=True, advertise_dns=False):
     destroy()
     for s in SPACES:
         sh('ip netns add q-' + s)
@@ -90,7 +90,8 @@ R''' % CLIENT)
         ns('router', 'ip -6 route add default via 2001:db8:ffff::1')
         ns('router', 'sysctl -qw net.ipv6.conf.all.forwarding=1')
         with open(folder + '/radvd.conf', 'w') as f:
-            f.write('interface br0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix %s/64 {}; };\n' % LAN6)
+            dns = 'RDNSS %s { AdvRDNSSLifetime 30; };' % DNS_CN6 if advertise_dns else ''
+            f.write('interface br0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix %s/64 {}; %s };\n' % (LAN6, dns))
         os.chmod(folder + '/radvd.conf', 0o644)
 
 
