@@ -441,7 +441,7 @@ class Service:
         self.cn = config.kernel_ranges(s, read('geoip.dat')) if s['mode'] == 'split' else ([], [])
         six = self.keeps6(state, net)
         if six and not system.own_address(True):
-            six = ''
+            raise Failure('firewall', 'ip -6 addr')
         names = self.follow_names(state, node, read)
         self.names.wait(node.get('host', ''), 2)
         start = lambda: self.start_core(state, node, net, s, six, names)
@@ -459,7 +459,7 @@ class Service:
         self.asked6 = time.monotonic()
         self.always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
         self.node6 = six == 'proxy' and self.has_ipv6(self.core, self.always)
-        if not system.policy_routes(True):
+        if not system.policy_routes(True, six):
             raise Failure('firewall', 'ip rule')
         self.rules, self.seen_state = None, state
         self.write_rules(net, self.names.servers(state, node, names), self.always, never)
@@ -524,9 +524,10 @@ class Service:
 
     def maintain(self, state, net, now, fresh):
         if fresh and not system.routes_intact(self.mode6):
-            system.policy_routes(True)
-            if self.mode6:
-                system.own_address(True)
+            if self.mode6 and not system.own_address(True):
+                raise Failure('firewall', 'ip -6 addr')
+            if not system.policy_routes(True, self.mode6):
+                raise Failure('firewall', 'ip rule')
         always, never = (devices.chosen(state.devices, mode) for mode in ('proxy', 'direct'))
         if self.mode6 == 'proxy' and not self.looking6 and (now - self.asked6 >= (60 if not self.node6 else 600) or always != self.always):
             # The node may only have been down for a moment, or it is another one by now.

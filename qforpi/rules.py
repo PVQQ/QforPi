@@ -193,8 +193,11 @@ def proxy(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
         refuse.append('udp dport 443 reject with icmpx type port-unreachable')
     elif always and not s['udp']:
         refuse.append('ether saddr %s udp dport 443 reject with icmpx type port-unreachable' % macs(always))
+    # A packet meant for a local listener can reach FORWARD if its policy route
+    # goes away. Keep it from going out directly while the service repairs the route.
     out += chain('forward', 'filter hook forward priority filter - 10', [
-        'iifname != "%s" return' % dev, 'ct direction reply return', *free, *around, *refuse])
+        'iifname != "%s" return' % dev, 'meta mark & %#x != 0 drop' % MARK,
+        'ct direction reply return', *free, *around, *refuse])
     return out
 
 

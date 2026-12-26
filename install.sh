@@ -65,8 +65,7 @@ if [ "$action" != check ]; then
 fi
 
 parts='qforpi web bin rules systemd VERSION LICENSE NOTICE install.sh'
-work=$(mktemp -d /var/tmp/qforpi-install.XXXXXX)
-swapping='' fresh='' had=''
+swapping='' fresh='' had='' was_running=''
 finish() {
     local code=$?
     trap '' HUP INT TERM
@@ -81,15 +80,25 @@ finish() {
     fi
     exit "$code"
 }
-trap finish EXIT
-trap 'exit 1' HUP INT TERM
+# --check 没有拿安装锁，不能清理别的安装进程正在用的文件。
+if [ "$action" != check ]; then
+    work=$(mktemp -d /var/tmp/qforpi-install.XXXXXX)
+    trap finish EXIT
+    trap 'exit 1' HUP INT TERM
+fi
 
 # 中途出错时，换回原来的程序和设置。
 restore() {
+    # 还没动过程序文件。old 可能是上次断电时留下的，不能拿来回滚。
+    if [ "$swapping" = stopping ]; then
+        systemctl start qforpi.service
+        return
+    fi
     if [ -n "$had" ]; then warn "正在换回原来的版本，请稍等"; fi
     # 平时先恢复直连。严格模式下继续等，直到原来的版本启动。
     if [ -n "$had" ] && [ -s /run/qforpi/strict ]; then touch /run/qforpi/hold; else rm -f /run/qforpi/hold; fi
     systemctl stop qforpi.service >/dev/null 2>&1
+    rm -f /run/qforpi/status
     # 这个密码还没有显示过。
     if [ -n "$fresh" ]; then rm -f "$CONF/auth.json"; fi
     if [ -n "$had" ] && [ -d "$DIR/old/qforpi" ]; then
@@ -102,8 +111,12 @@ restore() {
         # 命令和程序要是同一个版本的，它们之间有约定的返回值。
         if [ -f "$work/command" ]; then cp "$work/command" /usr/local/bin/qforpi; fi
         systemctl daemon-reload
-        systemctl restart qforpi.service
-        warn "已换回原来的版本和设置"
+        port=${old_port:-8866}
+        if systemctl restart qforpi.service && wait_for_service; then
+            warn "已换回原来的版本和设置"
+        else
+            warn "旧版本也没能恢复运行，请检查 sudo qforpi status"
+        fi
     elif [ -n "$had" ]; then
         systemctl restart qforpi.service >/dev/null 2>&1
     else
@@ -172,9 +185,11 @@ if command -v python3 >/dev/null; then
     python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Python 版本太旧，至少需要 3.9。请先升级系统"
 fi
 
-# 用一张马上删除的表，试一遍要用到的内核功能。
+# --check 只让内核校验规则，安装时才实际创建和删除测试表。
 kernel_works() {
-    nft -f - 2>/dev/null <<'N' || return 1
+    local args=()
+    if [ "$action" = check ]; then args=(-c); fi
+    nft "${args[@]}" -f - 2>/dev/null <<'N' || return 1
 table inet qforpi_try {
     set s { type ether_addr . ipv4_addr; flags dynamic,timeout; timeout 1s; }
     chain a { type filter hook prerouting priority mangle; iifname "qforpi-none" fib daddr type local meta l4proto tcp tproxy ip to 127.0.0.1:1 accept; }
@@ -183,7 +198,7 @@ table inet qforpi_try {
     chain d { type filter hook forward priority filter; iifname "qforpi-none" ct mark 1 reject with icmpx type port-unreachable; }
 }
 N
-    nft delete table inet qforpi_try
+    if [ "$action" != check ]; then nft delete table inet qforpi_try; fi
 }
 if command -v nft >/dev/null && ! kernel_works; then
     if [ "$action" != check ] && [ "$ID" = ubuntu ]; then
@@ -203,6 +218,22 @@ old_port=$(sed -n 's/^PORT=//p' "$CONF/qforpi.conf" 2>/dev/null || true)
 port=${port:-${old_port:-8866}}
 if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then die "端口不对：$port"; fi
 is_ours() { curl -fsSI --noproxy '*' --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -qi '^server: qforpi'; }
+# 管理页比网关先启动。升级前在用代理的，等新进程连续三次报告运行中。
+wait_for_service() {
+    local tries=60 good=0
+    if [ -n "$was_running" ]; then tries=120; fi
+    while [ "$tries" -gt 0 ]; do
+        if is_ours && { [ -z "$was_running" ] || grep -qx running /run/qforpi/status 2>/dev/null; }; then
+            good=$((good + 1))
+            if [ -z "$was_running" ] || [ "$good" -ge 3 ]; then return 0; fi
+        else
+            good=0
+        fi
+        tries=$((tries - 1))
+        sleep 1
+    done
+    return 1
+}
 if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && ! is_ours; then
     die "端口 $port 已被其他程序占用，请加上 --port 换一个，例如 --port 9000"
 fi
@@ -316,12 +347,28 @@ chmod -R u=rwX,go=rX "$new"
 # 从这里到新版本启动，设备的流量会等待，不会直连。出错时由 restore 恢复。
 if [ -f "$CONF/qforpi.conf" ]; then cp "$CONF/qforpi.conf" "$work/qforpi.conf"; fi
 if [ -f /usr/local/bin/qforpi ]; then cp /usr/local/bin/qforpi "$work/command"; fi
-if [ -d "$DIR/qforpi" ]; then had=1; fi
-swapping=1
+active=inactive
+if [ -d "$DIR/qforpi" ]; then
+    had=1
+    active=$(systemctl show --property=ActiveState --value qforpi.service) || die "无法查询原来的服务状态"
+    [ -n "$active" ] || die "无法查询原来的服务状态"
+fi
+if [ "$active" != inactive ] && [ "$active" != failed ]; then
+    # 旧服务可能正在重写状态文件。读不到时按正在运行处理。
+    for _ in 1 2 3; do
+        previous=$(cat /run/qforpi/status 2>/dev/null || true)
+        if [ -n "$previous" ]; then break; fi
+        sleep 0.1
+    done
+    if [ "$previous" = running ] || [ -z "$previous" ]; then was_running=1; fi
+    swapping=stopping
+fi
 if [ -d /run/qforpi ]; then touch /run/qforpi/hold; fi
-systemctl stop qforpi.service >/dev/null 2>&1 || true
+if ! systemctl stop qforpi.service >/dev/null 2>&1 && [ "$swapping" = stopping ]; then die "无法停止原来的服务"; fi
+rm -f /run/qforpi/status
 rm -rf "$DIR/old"
 mkdir "$DIR/old"
+swapping=1
 for part in $parts; do
     if [ -e "$DIR/$part" ]; then mv "$DIR/$part" "$DIR/old/"; fi
     mv "$new/$part" "$DIR/"
@@ -381,11 +428,7 @@ if [ ! -s "$CONF/auth.json" ]; then fresh=1; password=$(/usr/local/bin/qforpi pa
 systemctl enable --quiet qforpi.service
 systemctl restart qforpi.service
 
-for _ in $(seq 60); do
-    if is_ours; then break; fi
-    sleep 1
-done
-if ! is_ours; then
+if ! wait_for_service; then
     journalctl -u qforpi.service -n 15 --no-pager >&2 || true
     die "服务没有正常启动"
 fi
