@@ -198,3 +198,40 @@ class NetworkChanges(unittest.TestCase):
                 side_effect=lambda *_: setattr(self.svc, 'live', None) or ['192.0.2.5']):
             with self.assertRaisesRegex(self.error, 'ipv6Changed'):
                 self.ask('dnsCheck')
+
+    def test_stop_changes_revision(self):
+        self.svc.status = 'off'
+        self.ask('stop')
+        with self.assertRaisesRegex(self.error, 'conflict'):
+            self.change(mode='global')
+        self.assertEqual(self.disk().read().settings['mode'], 'split')
+
+    def test_guard_on_reconnect(self):
+        self.svc.status = 'waiting'
+        self.assertTrue(self.change(mode='global')['rollback'])
+        self.assertEqual(self.disk().read().settings['mode'], 'split')
+
+    def test_dhcp_failure_must_be_able_to_undo(self):
+        def during_start():
+            with self.assertRaisesRegex(self.error, 'busy'):
+                self.change(mode='global')
+            self.svc.dhcp.error = 'dhcpOther'
+        with patch('qforpi.dhcp.check', return_value={'on': True, 'from': '', 'to': ''}), patch('qforpi.dhcp.ready'), \
+                patch.object(self.svc, 'changed', side_effect=during_start):
+            with self.assertRaisesRegex(self.error, 'dhcpOther'):
+                self.ask('dhcp', on=True)
+        self.assertFalse(self.disk().read().dhcp['on'])
+        self.assertFalse(self.api.dhcp_change.locked())
+        self.assertIsNone(self.store.trial)
+
+    def test_automatic_updates_cannot_install_during_trial(self):
+        from qforpi import updates
+        def stage(*_):
+            self.change(mode='global')
+            return {}
+        with patch.object(updates, 'tried', {}), patch.object(updates, 'due', return_value=True), \
+                patch.object(updates, 'fetch_rules', side_effect=stage) as download, patch.object(updates, 'store_rules') as save:
+            updates.automatic(self.svc)
+            updates.automatic(self.svc)
+            self.assertEqual(download.call_count, 1)
+            save.assert_not_called()

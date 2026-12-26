@@ -83,6 +83,13 @@ async function syncTests({ ids, page, state, timers, t }) {
   assert.equal(ids.actions.dataset.dirty, 'false');
   page.fetch = service;
 
+  edit('geositeURL', 'https://example.org/local');
+  state.options.geositeURL = 'https://example.org/other';
+  await poll();
+  assert.ok(ids.apply.disabled && ids.reset.disabled && ids.update.disabled);
+  ids.reloadSettings.onclick();
+  assert.equal(ids.geositeURL.value, state.options.geositeURL);
+
   // A trial must be confirmed on a running gateway, or reverted using its id.
   for (const key of ['revertSettings', 'confirmSettings']) {
     state.status = 'starting'; state.rollback = { id: key + '-trial', seconds: 45 };
@@ -109,6 +116,18 @@ async function syncTests({ ids, page, state, timers, t }) {
     assert.ok(ids.ms.hidden && ids.dnsMs.hidden);
   }
   state.standby = ''; state.status = 'running'; state.enabled = true;
+  await poll();
+  page.fetch = async () => json({ ms: 15, http: 204, tls: 'TLS' });
+  await ids.test.onclick();
+  page.fetch = service;
+  state.enabled = false;
+  ids.enabled.checked = false; await ids.enabled.onchange();
+  assert.equal(ids.status.textContent, t('stopping'));
+  assert.ok(!ids.enabled.checked && ids.enabled.disabled && ids.activeRules.hidden && ids.ms.hidden);
+  state.status = 'off';
+  await poll(1500);
+  assert.equal(ids.status.textContent, t('off'));
+  state.status = 'running'; state.enabled = true;
   await poll();
   let release;
   page.fetch = async () => new Promise(resolve => {
@@ -185,7 +204,7 @@ async function test(language, i) {
   await ids.apply.onclick();
   for (const k of ['local', 'remote', 'proxyAAAA']) assert.equal(sent.options[k], k === 'local' ? '2400:3200::1' : k === 'remote' ? '2606:4700:4700::1111' : 'dual');
 
-  state.status = 'running';
+  state.status = 'running'; state.enabled = true;
   ids.deviceCount.onclick();
   await tick();
   assert.ok(!ids.activeRules.hidden);

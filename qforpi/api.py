@@ -12,6 +12,8 @@ class Api(Diagnostics):
     def __init__(self, svc):
         self.svc, self.store = svc, svc.store
         self.checking = threading.Lock()
+        self.dhcp_change = threading.Lock()
+        self.stops = 0
         self.next_solicitation = 0
 
     def call(self, request):
@@ -121,6 +123,7 @@ class Api(Diagnostics):
     # Settings
 
     def do_apply(self, request):
+        stops = self.stops
         now = self.store.look()
         now.check_revision(request)
         s = config.check(request.get('options') or {})
@@ -130,14 +133,18 @@ class Api(Diagnostics):
         with self.store.lock:
             state = self.store.read()
             state.check_revision(request)
+            if stops != self.stops:
+                raise Failure('conflict')
             n = state.find(s['selected'])[0]
             if not n:
                 raise Failure('chooseFirst')
             config.check_categories(s, service.read_rules(state))
             # Boot and update schedules, source URLs and automatic failover do not
-            # change the network in use. A running gateway gets a trial for the rest.
-            trial = (request.get('guard') is True and state.enabled and self.current_status() == 'running' and
+            # change the network in use. Keep the guard during reconnects, too.
+            trial = (request.get('guard') is True and state.enabled and
                      any(s[k] != state.settings[k] for k in s if k not in config.PASSIVE or k in ('selected', 'strict')))
+            if trial and self.dhcp_change.locked():
+                raise Failure('busy')
             state.settings = s
             state.choose(n)
             state.enabled = state.enabled or request.get('start') is True
@@ -180,6 +187,7 @@ class Api(Diagnostics):
 
     def do_stop(self, request):
         with self.store.lock:
+            self.stops += 1
             # Restore the old options, but never undo an explicit stop later.
             if self.store.trial:
                 self.store.resolve(self.store.trial.id)
@@ -232,12 +240,26 @@ class Api(Diagnostics):
         return self.summary(state)
 
     def do_dhcp(self, request):
+        # DHCP may need a second write if the pool could not be started. Do
+        # not stage a trial between those writes or hold the store while waiting.
+        if not self.dhcp_change.acquire(blocking=False):
+            raise Failure('busy')
+        try:
+            if self.store.trial:
+                raise Failure('rollbackPending')
+            return self._dhcp(request)
+        finally:
+            self.dhcp_change.release()
+
+    def _dhcp(self, request):
         net = self.svc.net
         want = dhcp.check(request, net)
         if want['on'] and not self.svc.dhcp.running:
             dhcp.ready(net)
         with self.store.lock:
             state = self.store.read()
+            if state.trial:
+                raise Failure('rollbackPending')
             state.dhcp = want
             self.svc.dhcp.error = ''
             self.store.save(state)
@@ -247,11 +269,12 @@ class Api(Diagnostics):
                 break
             time.sleep(0.1)
         if want['on'] and self.svc.dhcp.error:
+            error = self.svc.dhcp.error
             with self.store.lock:
                 state = self.store.read()
                 state.dhcp['on'] = False
                 self.store.save(state)
-            raise Failure(self.svc.dhcp.error)
+            raise Failure(error)
         return self.summary(state)
 
     # Backups

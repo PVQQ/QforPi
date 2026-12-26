@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import http.server
+import re
 import sys
 import threading
 from pathlib import Path
@@ -103,6 +104,10 @@ def layout(page):
         .filter(n => n.offsetWidth && (n.getBoundingClientRect().right > innerWidth + 1 || n.getBoundingClientRect().left < -1));
       return [document.documentElement.scrollWidth - innerWidth, bad.map(n => n.id || n.className)];
     }""")
+    if result[0] > 1:
+        print(page.evaluate("""() => [...document.querySelectorAll('body *')].filter(n =>
+              n.offsetWidth && (n.getBoundingClientRect().right > innerWidth || n.scrollWidth > n.clientWidth + 1))
+              .map(n => [n.tagName, n.id || n.className, n.getBoundingClientRect().right, n.clientWidth, n.scrollWidth])"""))
     assert result[0] <= 1 and not result[1], (page.viewport_size, result)
 
 
@@ -134,7 +139,7 @@ def exercise(page, example, url, language, color, output):
     layout(page)
     if output:
         # Take real samples from the test service using the normal refresh path.
-        page.wait_for_function("document.querySelector('#rxGraph path')?.getAttribute('d').split(' L').length >= 12", timeout=50000)
+        expect(find('#rxGraph path').first).to_have_attribute('d', re.compile(r'( L[^L]+){11}'), timeout=50000)
     click('test')
     expect(find('#delay')).to_have_text('42 ms')
     if output:

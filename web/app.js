@@ -354,13 +354,13 @@ function lock(value) {
   all('#app button,#app input,#app textarea,#app select', n => { n.disabled = blocked; });
   all('nav button,#logout', n => { n.disabled = false; });
   const empty = !state.options.selected;
-  el('enabled').disabled = busy || disconnected || (!on() && !state.enabled && (state.broken || empty || !!conflicts.size || trial));
+  el('enabled').disabled = busy || disconnected || state.status === 'stopping' || (!on() && !state.enabled && (state.broken || empty || !!conflicts.size || trial));
   el('dnsCheck').disabled = el('test').disabled = blocked || state.status !== 'running';
   el('apply').disabled = blocked || empty || !count || !!conflicts.size || trial;
   el('confirmSettings').disabled = blocked || !trial || state.status !== 'running' || Date.now() >= deadline;
   el('revertSettings').disabled = blocked || !trial;
   el('update').disabled = blocked || trial || conflicts.has('geoipURL') || conflicts.has('geositeURL');
-  el('reset').disabled = blocked || trial;
+  el('reset').disabled = el('update').disabled;
   if (trial) for (const k of inputs) el(k).disabled = true;
   el('rename').disabled = blocked || !currentGroup() || el('groupName').value.trim() === currentGroup()?.name;
   el('refresh').disabled = blocked || !sourceURL;
@@ -674,7 +674,7 @@ const size = n => {
 const both = (pair, per = '') => '↓ ' + size(pair[0]) + per + ' ↑ ' + size(pair[1]) + per;
 // Rows stay in place, so that a list that is open does not close with every look.
 const deviceRows = new Map();
-let checked = null, checkTimer;
+let checked = null, checkTimer, audited;
 function clearCheck() {
   clearTimeout(checkTimer);
   checked = null;
@@ -785,6 +785,7 @@ function devices() {
   text('exampleIP', net ? t('exampleIP').replace('%s', net.addr.split('.').slice(0, 3).join('.')) : '—');
   text('mask', mask + (net ? ' (/' + net.prefix + ')' : ''));
   text('gatewayIP', net ? net.addr : '—'); text('dnsIP', net ? net.addr : '—');
+  if (audited && audited !== checkContext()) { audited = null; notify('auditResult'); }
   if (checked && (checked.until <= Date.now() || checked.context !== checkContext())) clearCheck();
   const running = state.status === 'running';
   text('lan6Status', lan6Status());
@@ -835,6 +836,10 @@ function versions() {
 
 function paint(next, action) {
   if (!next.options || !Array.isArray(next.groups) || !Array.isArray(next.nodes)) throw Error('service');
+  // An accepted stop may return before the forwarding loop has drained.
+  if (next.enabled === false && ['running', 'starting', 'waiting'].includes(next.status)) {
+    next = { ...next, status: 'stopping', standby: '', detail: '' };
+  }
   const nodesChanged = action !== 'refresh' || nodeContext(state) !== nodeContext(next);
   const ended = state?.rollback && !next.rollback;
   const changed = probeContext(state) !== probeContext(next);
@@ -902,7 +907,7 @@ function paint(next, action) {
 function schedule() {
   clearTimeout(timer);
   if (!state) return;
-  const soon = !disconnected && ['waiting', 'starting'].includes(state.status) && attempts++ < 65;
+  const soon = !disconnected && ['waiting', 'starting', 'stopping'].includes(state.status) && attempts++ < 65;
   const live = disconnected || state.rollback || ['general', 'devices', 'system'].includes(tab);
   timer = setTimeout(refresh, soon ? 1500 : live ? 3000 : 10000);
 }
@@ -1221,6 +1226,7 @@ async function diagnose(action, id, extra, describe) {
     const r = await call(action, extra);
     if (r.error) notify(id, complaint(r.error, r.value), 'warn');
     else {
+      if (action === 'dnsAudit') audited = checkContext();
       const [lines, warn] = describe(r);
       lines.push(t('sampleTime') + ' · ' + new Date().toLocaleTimeString());
       notify(id, lines.filter(Boolean).join('\n'), warn ? 'warn' : '');

@@ -493,3 +493,4 @@ notApplied	Settings saved, but QforPi could not start. Check the status in Overv
 languageWait	Save or leave the editor before changing language.	请先保存更改或退出编辑，再切换语言。	請先儲存變更或離開編輯，再切換語言。
 storageOff	Browser storage is unavailable.	浏览器存储不可用。	瀏覽器儲存空間無法使用。
 applyOnStart	Apply your unsaved changes and start QforPi?	启用 QforPi 时将同时应用未保存的更改。继续吗？	啟用 QforPi 時將同時套用未儲存的變更。繼續嗎？
+stopping	Stopping…	正在停止…	正在停止…

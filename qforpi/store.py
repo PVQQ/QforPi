@@ -56,7 +56,7 @@ class State:
         return json.dumps({k: v for k, v in vars(self).items() if k != 'trial'}, ensure_ascii=False)
 
     def revision(self):
-        return hashlib.sha256(json.dumps(self.settings, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([self.enabled, self.settings], sort_keys=True).encode()).hexdigest()
 
     def check_revision(self, request):
         if 'revision' in request and request['revision'] != self.revision():
