@@ -49,13 +49,17 @@ curl() {
 }
 systemctl() {
     case "$1" in
-        is-active) [ "$3" = qforpi.service ];;
+        is-active) return 3;;
+        show)
+            if [ "$RESULT" = query_failed ]; then return 1; fi
+            if [ "$RESULT" = inactive ]; then echo inactive; else echo active; fi;;
         stop) [ "$RESULT" != stuck ];;
         restart)
             if [ "$(cat "$DIR/VERSION")" = old ]; then
                 if [ "$RESULT" != stale ]; then echo running >"$ROOT/run/qforpi/status"; fi
             elif [ "$RESULT" = stale ]; then echo running >"$ROOT/run/qforpi/status"
-            elif [ "$RESULT" = writing ]; then echo firewall >"$ROOT/run/qforpi/status"
+            elif [ "$RESULT" = writing ] || [ "$RESULT" = query_failed ]; then echo firewall >"$ROOT/run/qforpi/status"
+            elif [ "$RESULT" = inactive ]; then echo off >"$ROOT/run/qforpi/status"
             elif [ "$RESULT" != missing ]; then echo "$RESULT" >"$ROOT/run/qforpi/status"; fi;;
     esac
 }
@@ -92,6 +96,18 @@ systemctl() {
     def test_status_being_written(self):
         self.status.write_text('')
         self.check_rollback('writing')
+
+    def test_failed_query_leaves_the_running_service_alone(self):
+        p = self.install('--upgrade', result='query_failed')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('无法查询原来的服务状态', p.stderr)
+        self.assertEqual((self.app / 'VERSION').read_text(), 'old')
+        self.assertEqual(self.status.read_text().strip(), 'running')
+
+    def test_inactive_service_may_have_an_old_status(self):
+        p = self.install('--upgrade', result='inactive')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.app / 'VERSION').read_text(), 'new')
 
     def test_rollback_needs_its_own_status(self):
         p = self.install('--upgrade', result='stale')

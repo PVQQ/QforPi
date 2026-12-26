@@ -347,8 +347,13 @@ chmod -R u=rwX,go=rX "$new"
 # 从这里到新版本启动，设备的流量会等待，不会直连。出错时由 restore 恢复。
 if [ -f "$CONF/qforpi.conf" ]; then cp "$CONF/qforpi.conf" "$work/qforpi.conf"; fi
 if [ -f /usr/local/bin/qforpi ]; then cp /usr/local/bin/qforpi "$work/command"; fi
-if [ -d "$DIR/qforpi" ]; then had=1; fi
-if [ -n "$had" ] && systemctl is-active --quiet qforpi.service; then
+active=inactive
+if [ -d "$DIR/qforpi" ]; then
+    had=1
+    active=$(systemctl show --property=ActiveState --value qforpi.service) || die "无法查询原来的服务状态"
+    [ -n "$active" ] || die "无法查询原来的服务状态"
+fi
+if [ "$active" != inactive ] && [ "$active" != failed ]; then
     # 旧服务可能正在重写状态文件。读不到时按正在运行处理。
     for _ in 1 2 3; do
         previous=$(cat /run/qforpi/status 2>/dev/null || true)

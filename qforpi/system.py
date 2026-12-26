@@ -361,9 +361,14 @@ def routes_intact(six):
     """Whether what policy_routes and own_address did is still there. systemd-networkd
     for one removes rules that it does not know when it starts."""
     wanted = [str(PREF) + ':', 'from', 'all', 'fwmark', '%#x/%#x' % (MARK, MARK), 'lookup', str(TABLE)]
+
+    def matches(line):
+        fields = line.split()
+        return fields[:len(wanted)] == wanted and not any(f.startswith('suppress_') for f in fields)
+
     for family in ('-4', '-6') if six == 'proxy' else ('-4',):
         ok, rules = run('ip', family, '-N', 'rule', 'show', 'pref', str(PREF))
-        if not ok or not any(line.split()[:len(wanted)] == wanted for line in rules.splitlines()):
+        if not ok or not any(map(matches, rules.splitlines())):
             return False
         ok, table = run('ip', family, 'route', 'show', 'table', str(TABLE))
         default = '0.0.0.0/0' if family == '-4' else '::/0'

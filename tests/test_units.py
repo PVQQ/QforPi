@@ -1279,11 +1279,13 @@ class PolicyRoutes(unittest.TestCase):
         route = 'local default dev lo scope host'
         addr = ipaddress.IPv6Address(config.OWN6).packed.hex() + ' 01 80 00 80 lo'
         for family in ('-4', '-6'):
-            def run(*args):
-                return True, ((r if 'rule' in args else t) if family in args else (rule if 'rule' in args else route))
+            def run(_ip, version, *args):
+                if version == family:
+                    return True, r if 'rule' in args else t
+                return True, rule if 'rule' in args else route
             with patch.object(system, 'run', run), patch.object(system, 'read', return_value=addr):
                 for r, t in ((rule, route), (rule.replace('19534', '100'), route), (rule.replace('/0x40000000', ''), route),
-                             (rule, 'local 192.0.2.1 dev lo'), (rule, 'local default dev eth0')):
+                             (rule + ' suppress_prefixlength 0', route), (rule, 'local 192.0.2.1 dev lo'), (rule, 'local default dev eth0')):
                     with self.subTest(family=family, rule=r, table=t):
                         self.assertEqual(system.routes_intact('proxy'), (r, t) == (rule, route))
                 if family == '-6':
