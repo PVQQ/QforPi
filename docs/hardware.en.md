@@ -24,11 +24,13 @@ QforPi reads available CPU cores and total memory visible to Linux. No board sel
 
 There is also a limit of two simultaneous probes per available core. [Automatic failover](nodes.en.md#automatic-failover) checks batches in list order and prefers a node with working IPv6 within a batch when dual stack is relevant. It can take longer to check many unreachable nodes on small boards. This limit applies only to probes. Forwarding uses its usual concurrency.
 
-`GOMEMLIMIT` is a soft target for Go's garbage collector. Actual memory use can exceed it. The setting applies to proxy startup, configuration checks and testing nodes. Keep other background services to a minimum on a Zero 2 W.
+`GOMEMLIMIT` is a soft target for Go's garbage collector. Actual memory use can exceed it. The setting applies to proxy startup, configuration checks and testing nodes. Keep other background services to a minimum on a Zero 2 W. Manual batch tests on [Nodes](nodes.en.md) check one node at a time. Filter the list first to shorten the run.
 
 ## Hardware status
 
-Open **System → Raspberry Pi**. The running kernel sets the page size. A Pi 5 may show 16 KiB. AES and PMULL indicate available CPU instructions. Their use depends on the protocol and cipher. QforPi leaves the node selection to you.
+Open **System** for CPU usage, memory, temperature and uptime since boot. The browser keeps the latest 60 samples per chart and starts over after a missing reading or a gap longer than 12 seconds. Reloading the page clears the charts. For longer observations, use the [soak test](#long-runs-on-a-physical-pi).
+
+**System → Raspberry Pi** lists the model and hardware details. The running kernel sets the page size. A Pi 5 may show 16 KiB. AES and PMULL indicate available CPU instructions. Their use depends on the protocol and cipher. QforPi leaves the node selection to you.
 
 Low voltage and CPU capping or throttling appear separately. A past warning can remain visible after a current one clears. Without a firmware reading, QforPi tries to read the latest kernel voltage alarm. Zero boards lack a low-voltage detector, so a missing alarm offers no assurance about the supply. Unavailable values appear as **Unknown**. See [Slow connections](troubleshooting.en.md#slow-connections).
 
@@ -65,14 +67,14 @@ When sharing results, include the board, OS, kernel, Xray and QforPi versions, p
 
 [CI run summaries](https://github.com/PVQQ/QforPi/actions/workflows/ci.yml) list local transfers on native ARM64 and x86-64 runners and boot tests in virtual machines. No physical throughput results for the Pi 4B, Pi 5 or Zero 2 W are available here yet.
 
-Starting with v0.5.0, the ARM64 guests launch a dual-stack probe process with three listeners per node, one for HTTPS and two for IPv6 destinations. The 512 MiB guest checks 4 nodes and 12 listeners. Each 2 GiB guest checks 8 nodes and 24 listeners. The offline test verifies startup and listener readiness.
+Starting with v0.5.0, the ARM64 guests launch a dual-stack probe process with three listeners per node, one for HTTPS and two for IPv6 destinations. The 512 MiB guest checks 4 nodes and 12 listeners. Each 2 GiB guest checks 8 nodes and 24 listeners. As of v0.6.0, this offline check also keeps the shipped dashboard in memory and previews an IP route using the local rule database.
 
-The table below shows [historical ARM64 VM results from the v0.4.0 period](https://github.com/PVQQ/QforPi/actions/runs/51890863086/job/160431728167). That configuration used just one listener per node. Its memory results do not predict the cost of the current dual-stack probe. All three guests loaded the rule files successfully. The resident memory figures cover only the Xray probe process launched afterward, sampled when all probe listeners were ready. Forwarding traffic adds other costs.
+These [ARM64 VM results for the v0.6.0 candidate](https://github.com/PVQQ/QforPi/actions/runs/51961198051/job/160654644202) measure resident memory for the Xray probe process alone when all listeners are ready. Forwarding traffic adds other costs.
 
-| Four-core ARM64 VM | Kernel page size | Probe listeners | Soft memory limit | Probe process RSS |
-| --- | --- | ---: | ---: | ---: |
-| 2 GiB | 4 KiB | 8 | Default | 32.4 MiB |
-| 2 GiB | 16 KiB | 8 | Default | 30.4 MiB |
-| 512 MiB | 4 KiB | 4 | 154 MiB | 29.7 MiB |
+| Four-core ARM64 VM | Kernel page size | Nodes | Probe listeners | Soft memory limit | Probe process RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 GiB | 4 KiB | 8 | 24 | Default | 33.9 MiB |
+| 2 GiB | 16 KiB | 8 | 24 | Default | 30.5 MiB |
+| 512 MiB | 4 KiB | 4 | 12 | 154 MiB | 29.6 MiB |
 
 See Raspberry Pi's [Pi 5 requirements](https://www.raspberrypi.com/products/raspberry-pi-5/), [OS images](https://www.raspberrypi.com/software/operating-systems/) and [power supply warnings](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply-warnings).

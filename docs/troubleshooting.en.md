@@ -2,13 +2,28 @@
 
 [Home](../README.en.md) · [简体中文](troubleshooting.md)
 
-Start with the status at the top of **General**. While the proxy is running, use these checks separately.
+Start with the status at the top of **Overview**. In normal operation, **Overview**, **Devices** and **System** refresh about every three seconds. **Nodes** and **Network** refresh about every ten seconds. Periodic refreshes pause in a hidden browser tab and resume on return. A failed status request or about eight seconds without a response triggers **Disconnected**. The page shows when it last received data and retries. [Check the connection](#cannot-reach-the-web-interface) before relying on any cached status.
+
+**Node latency** on **Overview** shows the last successful **Test Google** result for one minute. A change of node, network or service state clears earlier Google and DNS results. For a settings conflict or 90-second countdown, see [Applying and reverting changes](routing.en.md#applying-and-reverting-changes).
 
 | Where to check | What it tests |
 | --- | --- |
-| General → Test Google | Can the active node complete an HTTPS request with a 204 response? |
+| Overview → Test Google | Can the active node complete an HTTPS request with a 204 response? |
 | System → Diagnostics → Test DNS | Can the Pi's resolver find an IPv4 address for `www.google.com`? |
 | Devices → Check IPv6 and DNS | Which path did test replies take? What IPv6 routes and advertised DNS servers can the Pi see? |
+| Network → Route preview | Which local rule would route this domain or address? |
+| System → Diagnostics → Public IPs | Which direct and proxied public addresses can the Pi reach the test service from? |
+| System → Diagnostics → DNS path check | Can the gateway resolve names? Which upstream is expected and what other paths are possible? |
+
+## Exit addresses and DNS
+
+**Public IPs** asks permission to contact Cloudflare over HTTPS each time you run it. On confirmation, the Pi tests direct and proxied IPv4 and IPv6 separately. Cloudflare sees the public IP used on each path. The direct checks expose your home network’s public address even in global proxy mode. Cancel to skip these requests. The web interface never starts this test automatically.
+
+With the proxy off, only direct paths are tested. **Unavailable** can indicate a missing route, a blocked service or a timeout. Failed proxy results never fall back to a direct address. These are the paths from the Pi and node to the test service. Check the actual destination on your phone or computer too. Hide public IPs before sharing screenshots.
+
+**DNS path check** requires a running proxy. It queries `www.google.com` using the gateway resolver and checks LAN routes, DNS advertisements and client replies. **Expected resolver** is a prediction from the rules. A lookup may use a cache and cannot prove which upstream actually answered. Check client and filtering settings if you see other DNS servers, possible alternate routes or a local DNS service. Even a successful result cannot rule out browser Secure DNS, Private DNS or manual overrides. See [Check IPv6 and DNS](routing.en.md#check-ipv6-and-dns).
+
+## View logs
 
 **Errors** on **System** shows the source, count and most recent occurrence of each error. These in-memory records disappear on service restart. The diagnostic log on the same page includes versions, states, recent actions and counters. It omits addresses, node keys and browsing history. Review anything you share, especially screenshots and the following system logs.
 
@@ -39,7 +54,7 @@ Connect the phone and Pi to the same LAN. Guest Wi-Fi often isolates devices. Ch
 
 ## Traffic bypasses the proxy
 
-Verify that the routing rules send the site through the node and the device is not set to **Always direct**. Check its gateway and DNS. Temporarily disable other VPNs, proxy clients, Private DNS and browser Secure DNS. Reconnect to Wi-Fi and restart the app to avoid reusing old connections.
+Use [Route preview](routing.en.md#route-preview) to check the domain and IP separately. Verify the device is not set to **Always direct**. Check its gateway and DNS. Temporarily disable other VPNs, proxy clients, Private DNS and browser Secure DNS. Reconnect to Wi-Fi and restart the app to avoid reusing old connections.
 
 If only the IPv6 exit address is wrong, open a proxied IPv6 site on the device and select **Devices → Check IPv6 and DNS**.
 

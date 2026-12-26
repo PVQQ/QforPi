@@ -8,13 +8,20 @@ QforPi uses the official [Xray-core](https://github.com/XTLS/Xray-core) with VLE
 
 **Dual stack is automatic by default. An IPv4 gateway is still required.** If your LAN has IPv6, the Pi tries to route IPv6 for the same devices. When the node can also reach IPv6 destinations, proxied names can resolve to both IPv4 and IPv6 addresses. IPv4-only networks work too. See [Routing, DNS and IPv6](docs/routing.en.md#ipv6).
 
-The web interface works on phones and computers. It uses your browser language to choose English, Simplified Chinese or Traditional Chinese. The screenshots show sample devices and nodes.
+**The v0.6.0 web interface** has five tabs along the bottom on phones and in the sidebar on desktop. The language and theme controls are at the top on phones and in the sidebar on desktop. Choose English, Simplified Chinese or Traditional Chinese and a light, dark or system theme. Save edits before switching languages. These preferences and favorite nodes stay in the current browser.
+
+The screenshots use sample nodes, devices and traffic.
 
 <p>
-  <img src="docs/images/general.png" width="32%" alt="General tab with status, routing and failover">
-  <img src="docs/images/nodes.png" width="32%" alt="Nodes tab with subscriptions and test results">
-  <img src="docs/images/devices.png" width="32%" alt="Devices tab with speeds, usage and rules">
+  <img src="docs/images/general.en.png" width="32%" alt="Overview on a phone with the active node, transfer rates and routing options">
+  <img src="docs/images/nodes.en.png" width="32%" alt="Nodes, favorites and latency tests">
+  <img src="docs/images/devices.en.png" width="32%" alt="Devices, data usage and IPv6 status">
 </p>
+
+<details>
+<summary>View the desktop layout</summary>
+<img src="docs/images/desktop.en.png" width="100%" alt="Desktop view with sidebar navigation and two columns">
+</details>
 
 ## Requirements
 
@@ -50,8 +57,9 @@ To check the system without installing anything, run `sudo bash install.sh --che
 This example uses `192.168.1.1` for the router and `192.168.1.5` for the Pi.
 
 1. Reserve `192.168.1.5` for the Pi in your router's DHCP settings. Devices that use this gateway will lose connectivity if the Pi's address changes.
-2. Open `http://192.168.1.5:8866` and sign in with the password from the installer. Under **Nodes**, [add a subscription or import a node](docs/nodes.en.md) and select **Use**. On **General**, turn on **Enable QforPi** and wait for **Running**.
-3. Try one phone or computer first. In its current network settings, change IPv4 to manual and use the values below. For a different subnet, use the values on **Devices**.
+2. Open `http://192.168.1.5:8866` and sign in with the password from the installer. In **Overview → Getting started**, select **Add nodes** to [add a subscription](docs/nodes.en.md#add-a-node), or import a single link under **Nodes**. Select **Use** beside a node.
+3. Return to **Overview**, turn on **Enable QforPi** and wait for **Running**. Select **Test Google** to check an HTTPS request through the active node.
+4. Try one phone or computer first. Select **Getting started → Set up a device** to find your gateway and DNS. In the device's current network settings, change IPv4 to manual and use the values below. For a different subnet, use the values on **Devices**.
 
 | Device setting | Example |
 | --- | --- |
@@ -61,6 +69,12 @@ This example uses `192.168.1.1` for the router and `192.168.1.5` for the Pi.
 | DNS | Only `192.168.1.5` |
 
 Visit a few sites. **Devices** shows the device's speed and data usage. Select **Check IPv6 and DNS** to investigate its IPv6 path. See [instructions for each platform](docs/clients.en.md) or [use the Pi for the whole network](docs/clients.en.md#use-the-pi-for-the-whole-network).
+
+## Everyday controls
+
+- **Overview** shows combined download and upload rates for recently seen devices. Select **Change** to switch nodes or **View devices** to find the busiest client. Reopen **Getting started** under **Current network**.
+- Try [Network → Route preview](docs/routing.en.md#route-preview) to see which rule matches a destination. Check exit addresses and DNS paths under [System → Diagnostics](docs/troubleshooting.en.md#exit-addresses-and-dns).
+- **Overview** and **Network** share the **Undo** and **Apply** controls. If a countdown appears after changing routing or DNS with the proxy enabled, verify connectivity on a client and select **Keep settings** within **90 seconds**. If time runs out, the Pi restores the previous settings. See [which changes are covered](docs/routing.en.md#applying-and-reverting-changes).
 
 ## Pausing and recovery
 
@@ -72,9 +86,9 @@ Turn off **Enable QforPi** to keep using the Pi as a gateway with direct connect
 
 Check for updates under **System**. You can update QforPi and Xray separately. Rerunning the installer also upgrades QforPi and keeps your settings. If the proxy was running before the upgrade, the installer waits for both the web interface and the proxy to recover before removing the old version. If startup fails or the proxy times out, it tries to roll back.
 
-Upgrading keeps your existing **IPv6 from the LAN** setting. The [DNS policy for proxied names](docs/routing.en.md#dns-for-proxied-names) introduced in v0.5.0 defaults to **Automatic**. Choose **IPv4 only** to retain the previous behavior for proxied names.
+Reload any open management tabs after upgrading to v0.6.0. Your **IPv6 from the LAN** setting and [DNS policy for proxied names](docs/routing.en.md#dns-for-proxied-names) carry over. Older configurations without a DNS policy for proxied names default to **Automatic**.
 
-Use **System → Backup** to save or restore settings. The unencrypted backup includes subscription URLs and node keys. The web password is excluded. Keep the file private and check the proxy and DHCP status after restoring it.
+Use **System → Backup** to save or restore settings. The unencrypted backup includes subscription URLs and node keys. It excludes the web password, browser preferences and unconfirmed changes during a countdown. Keep the file private and check the proxy and DHCP status after restoring it.
 
 Before uninstalling, return devices to the main router's gateway and DNS. Run only the commands you need.
 
