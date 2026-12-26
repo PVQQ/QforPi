@@ -977,6 +977,39 @@ def test_panel(w):
     s, body, _ = p.post('password', {'old': 'test password', 'new': 'short'})
     expect('short password', body['error'], 'shortPassword|tooMany')
 
+    # Verify the forwarding path as well as the saved settings. A second tab
+    # must not overwrite a confirmed change with an earlier form.
+    old = p.wait()
+    route = lambda: w.client("web('%s')" % lab.MAINLAND).split()[0]
+    expect('split route on the client', route(), '^' + lab.ROUTER_WAN)
+    expect('split route in the preview', p.ok('routeTest', target=lab.MAINLAND)['route'], '^direct$')
+
+    def stage(base, mode):
+        trial = p.ok('apply', revision=base['optionsRevision'], guard=True, options={**base['options'], 'mode': mode})
+        assert 0 < trial['rollback']['seconds'] <= 90
+        return p.wait(optionsRevision=trial['optionsRevision'])
+
+    first = stage(old, 'global')
+    expect('trial forwards through the node', route(), '^' + lab.NODE)
+    expect('trial is absent from backups', p.ok('backup')['data']['settings'], old['options'])
+    p.ok('revertSettings', id=first['rollback']['id'])
+    p.wait(optionsRevision=old['optionsRevision'], rollback=None)
+    expect('undo restores client routing', route(), '^' + lab.ROUTER_WAN)
+
+    trial = stage(old, 'global')
+    expect('local rule preview', [p.ok('routeTest', target=v)['route'] for v in ('8.8.8.8', 'www.google.com')], ['proxy', 'proxy'])
+    audit = p.ok('dnsAudit')
+    expect('DNS audit uses the gateway', (audit['ok'], audit['route'], audit['server']), (True, 'proxy', lab.DNS_FAR))
+    kept = p.ok('confirmSettings', id=trial['rollback']['id'])
+    expect('confirmed the active options', (kept['rollback'], kept['optionsRevision']), (None, trial['optionsRevision']))
+    stale = p.call('apply', options=old['options'], revision=old['optionsRevision'], guard=True)
+    expect('stale form is rejected', stale.get('error'), '^conflict$')
+    stage(kept, 'split')
+    w.restart()
+    recovered = w.panel.wait()
+    expect('restart discards only the unconfirmed change', (recovered['optionsRevision'], recovered['rollback'], route()),
+           (kept['optionsRevision'], None, lab.NODE))
+
 
 def test_updates(w):
     """Subscriptions and rules from a server, directly and through the node."""

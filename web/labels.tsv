@@ -47,7 +47,7 @@ fetchBy	Download through	下载方式	下載方式
 fetchDirect	Direct only	只直连	只直連
 fetchProxy	Proxy only	只走代理	只走代理
 find	Search nodes	搜索节点	搜尋節點
-general	General	常规	一般
+general	Overview	概览	概覽
 geo	Geo rules	Geo 规则库	Geo 規則庫
 geoEvery	Refresh rules	自动更新规则	自動更新規則
 geoHint	Geosite sorts domains, GeoIP sorts addresses. Bypassing mainland China relies on their cn categories. Your own lists can use any other category.	Geosite 给域名分类，GeoIP 给 IP 分类。绕过大陆靠其中的 cn 分类判断直连，其他分类可以写进自己的直连和代理列表。	Geosite 給網域分類，GeoIP 給 IP 分類。繞過大陸靠其中的 cn 分類判斷直連，其他分類可以寫進自己的直連和代理清單。
@@ -164,9 +164,9 @@ newPassword	New password	新密码	新密碼
 savePassword	Save password	保存密码	儲存密碼
 passwordSaved	Password changed. Other devices have to sign in again.	密码已修改，其他设备需要重新登录。	密碼已修改，其他裝置需要重新登入。
 devices	Devices	设备	裝置
-deviceCount	%s seen recently	近期见到 %s 台	近期見到 %s 台
+deviceCount	View devices	查看设备	查看裝置
 system	System	系统	系統
-network	Network & rules	网络与规则	網路與規則
+network	Network	网络	網路
 noNode	No node selected	尚未选择节点	尚未選擇節點
 broken	The saved settings cannot be read, so nothing can be changed. Restore /etc/qforpi/state.json or delete it to start over.	配置文件损坏，暂时不能修改设置。请恢复 /etc/qforpi/state.json 的备份，或删除它重新开始。	設定檔損壞，暫時不能修改設定。請還原 /etc/qforpi/state.json 的備份，或刪除它重新開始。
 tproxy	The kernel lacks TPROXY. On Ubuntu, install linux-modules-extra-raspi and restart the Pi.	系统内核缺少 TPROXY 模块。Ubuntu 请安装 linux-modules-extra-raspi 并重启树莓派。	系統核心缺少 TPROXY 模組。Ubuntu 請安裝 linux-modules-extra-raspi 並重新啟動樹莓派。
@@ -414,3 +414,82 @@ dnsNotSeen	The router advertisements received during this check listed no other 
 dnsOther	Router advertisements listed %s other DNS addresses (RDNSS). Look for them in each device’s DNS settings. Queries may bypass the Pi.	路由通告中有 %s 个其他 DNS 地址（RDNSS）。请核对设备的 DNS 列表，查询可能绕过本机。	路由通告中有 %s 個其他 DNS 位址（RDNSS）。請核對裝置的 DNS 清單，查詢可能繞過本機。
 dnsScope	The Pi samples its LAN for two seconds. It cannot tell which DNS a device uses, including DHCPv6, manual or encrypted DNS.	本机仅监听局域网通告约两秒，无法确认设备实际使用的 DNS，包括 DHCPv6 下发、手动设置或加密的 DNS。	本機僅監聽區域網路通告約兩秒，無法確認裝置實際使用的 DNS，包括 DHCPv6 下發、手動設定或加密的 DNS。
 ipv6Changed	The network or settings changed during the check. Try again.	检查期间网络或设置已改变，请重新检查。	檢查期間網路或設定已變更，請重新檢查。
+languageAuto	Browser language	浏览器语言	瀏覽器語言
+themeAuto	System theme	跟随系统	跟隨系統
+themeLight	Light	浅色	淺色
+themeDark	Dark	深色	深色
+appearance	Appearance	外观	外觀
+welcome	Add a subscription or node to get started.	添加订阅或节点，开始使用 QforPi。	新增訂閱或節點，開始使用 QforPi。
+quickStart	Getting started	快速入门	快速入門
+dismiss	Hide	收起	收起
+stepAdd	Add nodes	导入节点	匯入節點
+stepPick	Choose a node	选择节点	選擇節點
+stepTest	Test connection	测试连接	測試連線
+stepClient	Set up a device	连接设备	連接裝置
+guideAdd	Add a subscription, paste a link or enter your node settings.	添加订阅、粘贴分享链接，或手动填写节点。	新增訂閱、貼上分享連結，或手動填寫節點。
+guidePick	Select Use next to a node.	在节点列表中，点一个节点旁的「使用」。	在節點清單中，點一個節點旁的「使用」。
+guideEnable	Switch on QforPi above, then test the connection.	打开上方的「启用 QforPi」，然后测试连接。	開啟上方的「啟用 QforPi」，然後測試連線。
+guideTest	Test the active node before changing your device settings.	先测试当前节点，再修改设备设置。	先測試目前節點，再修改裝置設定。
+guideClient	Set your device’s gateway and DNS to this Pi.	在设备上将网关和 DNS 都设成这台树莓派的地址。	在裝置上將閘道和 DNS 都設成這台樹莓派的位址。
+rx	Download	下载速度	下載速度
+tx	Upload	上传速度	上傳速度
+latency	Node latency	节点延迟	節點延遲
+policy	Routing	分流设置	分流設定
+liveNetwork	Current network	网络状态	網路狀態
+protocolAll	All protocols	全部协议	全部協定
+originalOrder	List order	默认顺序	預設順序
+byPing	Lowest latency	延迟优先	延遲優先
+favorites	Favorites	收藏	收藏
+favorite	Favorite	收藏节点	收藏節點
+progress	Nodes tested	已测节点	已測節點
+v6OK	IPv6 reached	IPv6 可达	IPv6 可達
+v6Bad	IPv6 test failed	IPv6 测试未通过	IPv6 測試未通過
+ipSettings	Network	网络设置	網路設定
+advanced	Advanced settings	高级设置	進階設定
+routeTest	Route preview	分流预览	分流預覽
+routeHelp	Enter a domain or IP to estimate its route using saved rules. Device policies, resolved IPs and regular expressions can change the result.	输入域名或 IP，按已保存的规则预估出口。设备策略、解析后的 IP 和正则表达式可能改变结果。	輸入網域或 IP，依已儲存的規則預估出口。裝置策略、解析後的 IP 和正規表示式可能改變結果。
+defaultRule	Default rule	默认规则	預設規則
+partialRule	Some rules could not be evaluated.	部分规则无法预估。	部分規則無法預估。
+probe	Check	检测	檢測
+recent	Recent first	近期优先	近期優先
+byRate	Current speed	实时速度	即時速度
+byToday	Today’s usage	今日流量	今日流量
+byMonth	30-day usage	30 天流量	30 天流量
+deviceAll	All devices	全部设备	全部裝置
+recentOnly	Recently seen	近期出现	近期出現
+ipv6Alert	IPv6 warnings	IPv6 异常	IPv6 異常
+deviceSearch	Name, IP or MAC	搜索名称、IP 或 MAC	搜尋名稱、IP 或 MAC
+uptime	Uptime	运行时间	運行時間
+sinceBoot	Since system boot	自系统启动	自系統啟動
+historyHint	Last 60 samples while this tab is open. Gaps restart the chart.	显示本页打开期间最近 60 次采样，采样中断后重新绘图。	顯示本頁開啟期間最近 60 次取樣，取樣中斷後重新繪圖。
+publicIP	Public IPs	出口 IP	出口 IP
+ipHelp	Check direct and proxied IPv4 and IPv6 via Cloudflare.	通过 Cloudflare 分别检查直连和代理的 IPv4、IPv6 出口。	透過 Cloudflare 分別檢查直連和代理的 IPv4、IPv6 出口。
+ipConsent	Contact Cloudflare over HTTPS? Its servers will see the public IP of each tested path.	允许通过 HTTPS 连接 Cloudflare 吗？对方会看到每条测试路径的公网 IP。	允許透過 HTTPS 連線 Cloudflare 嗎？對方會看到每條測試路徑的公網 IP。
+ipUnavailable	Unavailable	未测得	未測得
+dnsAudit	DNS path check	DNS 路径检查	DNS 路徑檢查
+auditHelp	Checks the gateway resolver and LAN announcements. Cannot rule out private DNS or client overrides.	检查网关解析和局域网通告，无法排除设备自定义或加密 DNS。	檢查閘道解析和區域網路通告，無法排除裝置自訂或加密 DNS。
+expectedDNS	Expected resolver	预期上游	預期上游
+ownFilter	Local DNS service kept for clients	设备仍可使用本机 DNS 服务	裝置仍可使用本機 DNS 服務
+bypassCount	Devices with a possible alternate IPv6 path: %s	可能经其他 IPv6 路径的设备数为 %s	可能經其他 IPv6 路徑的裝置數為 %s
+sampleTime	Last check	上次检测	上次檢測
+disconnected	Disconnected	连接中断	連線中斷
+offlineSince	The Pi is unreachable. Showing data from %s. Retrying…	无法连接树莓派。显示的是 %s 的数据，正在重试。	無法連線樹莓派。顯示的是 %s 的資料，正在重試。
+unsavedChanges	Unsaved changes (%s)	有 %s 项更改未应用	有 %s 項變更未套用
+undoChanges	Undo	撤销	復原
+conflict	Settings have changed. Review them before applying again.	设置已更改，请核对后再应用。	設定已變更，請核對後再套用。
+fieldConflict	Also changed elsewhere — %s	%s 已在别处修改，请选择要保留的值。	%s 已在其他地方修改，請選擇要保留的值。
+reloadSettings	Use saved values	用已保存的值	使用已儲存的值
+keepChanges	Keep my edits	保留我的修改	保留我的修改
+trialSettings	Check that your devices can connect. Previous settings will return in %s s unless you confirm.	请检查设备能否上网。若不确认，%s 秒后恢复原设置。	請檢查裝置能否上網。若不確認，%s 秒後恢復原設定。
+trialExpired	Time is up. Checking which settings are active…	确认已超时，正在核对当前设置。	確認已逾時，正在核對目前設定。
+rollbackPending	Confirm or revert the current network settings first.	请先确认或撤回刚才的网络设置。	請先確認或撤回剛才的網路設定。
+rollbackNotReady	Wait for QforPi to start before confirming.	请等 QforPi 运行后再确认。	請等 QforPi 執行後再確認。
+confirmSettings	Keep settings	确认保留	確認保留
+revertSettings	Revert now	立即恢复	立即恢復
+settingsKept	Network settings confirmed.	已确认网络设置。	已確認網路設定。
+settingsReverted	Previous network settings restored.	已恢复原来的网络设置。	已恢復原來的網路設定。
+trialEnded	The confirmation period ended. Check the current settings.	确认已结束，请核对当前设置。	確認已結束，請核對目前設定。
+notApplied	Settings saved, but QforPi could not start. Check the status in Overview.	设置已保存，但 QforPi 未能启动。请到「概览」页查看原因。	設定已儲存，但 QforPi 未能啟動。請到「概覽」頁查看原因。
+languageWait	Save or leave the editor before changing language.	请先保存更改或退出编辑，再切换语言。	請先儲存變更或離開編輯，再切換語言。
+storageOff	Browser storage is unavailable.	浏览器存储不可用。	瀏覽器儲存空間無法使用。
+applyOnStart	Apply your unsaved changes and start QforPi?	启用 QforPi 时将同时应用未保存的更改。继续吗？	啟用 QforPi 時將同時套用未儲存的變更。繼續嗎？
