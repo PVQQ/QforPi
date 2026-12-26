@@ -288,13 +288,15 @@ def test_throughput(w):
             with client.getresponse() as response:
                 assert response.status == 200
                 count = 0
-                while True:
-                    block = response.read(65536)
-                    if not block:
-                        break
+                while count < size:
+                    block = response.read(min(65536, size - count))
+                    assert block, count
                     count += len(block)
-        assert count == size, count
-        return size * 8 / (time.monotonic() - start) / 1e6
+                # The server delimits the body with EOF. The proxy can keep the
+                # connection open long after the final byte has arrived.
+                elapsed = time.monotonic() - start
+                assert not response.read(1), 'unexpected data after 20 MiB'
+        return size * 8 / elapsed / 1e6
 
     w.use('vless reality vision')
     rates = sorted(in_space('client', download) for _ in range(3))

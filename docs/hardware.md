@@ -40,7 +40,7 @@
 sudo python3 tests/network.py /path/to/xray /path/to/rules throughput
 ```
 
-客户端、网关、节点和网站都在同一台机器里。测试通过 VLESS + REALITY + Vision 代理，用单条 HTTP 连接下载 20 MiB，重复三次，核对文件大小和出口地址，输出速度中位数和传输结束时两个进程的常驻内存。结果不包含物理网卡或外网线路的影响，也不能代表 HTTPS 的转发速度。
+客户端、网关、节点和网站都在同一台机器里。测试通过 VLESS + REALITY + Vision 代理，用单条 HTTP 连接下载 20 MiB，从发起连接计时到收到最后一个字节，等待连接关闭的时间不计入。重复三次，核对文件大小和出口地址，输出速度中位数和传输结束时两个进程的常驻内存。结果不包含物理网卡或外网线路的影响，也不能代表 HTTPS 的转发速度。
 
 [每次 CI 的运行摘要](https://github.com/PVQQ/QforPi/actions/workflows/ci.yml)会列出原生 ARM64、x86-64 的本机传输结果和虚拟机的启动测试数据。当前没有这三款树莓派的真机测速记录。
 
