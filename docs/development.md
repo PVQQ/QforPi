@@ -47,7 +47,9 @@ sudo python3 tests/network.py /path/to/xray /path/to/rules
 
 `rules` 目录里放 `geoip.dat` 和 `geosite.dat`。全部跑完要十几分钟，只想测一部分就在后面加名字，比如 `split ipv6`。
 
-GitHub Actions 会在 Debian 13 上全部跑一遍，在 Debian 11、12 和 Ubuntu 22.04 上跑跟系统有关的那几项。
+GitHub Actions 在 ARM64 和 x86-64 上分别用 Debian 13 跑全套测试，在 x86-64 上用 Debian 11、12 和 Ubuntu 22.04 跑跟系统有关的那几项。`throughput` 单独测一条 VLESS + REALITY + Vision 连接，方法见[机型和性能测试](hardware.md)。
+
+Docker 和宿主机共用内核，换容器改不了页大小。`tests/arm-pages.sh` 在 ARM64 上用 QEMU 分别启动 Debian 的 `linux-image-arm64` 和 `linux-image-arm64-16k`。`tests/arm-guest.py` 核对实际页大小和探测并发，用安装时的 Xray 运行用户加载分流规则，再启动探测进程并等待所有套接字就绪。结果在 Actions 运行摘要里。这个测试不模拟树莓派的网卡、供电或固件。
 
 ## 发布新版本
 

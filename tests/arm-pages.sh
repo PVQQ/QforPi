@@ -15,7 +15,7 @@ cp /src/tests/arm-guest.py root/
 stdlib=$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
 cp -a --parents "$stdlib" root/
 ldd /usr/bin/{python3,setpriv} "$stdlib"/lib-dynload/*.so |
-    awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' |
+    awk '$2 == "=>" && $3 ~ /^\// {print $3} NF > 1 && $1 ~ /^\// {print $1}' |
     sort -u | xargs cp -L --parents -t root/
 echo 'qforpi:x:900:900::/:/bin/false' >root/etc/passwd
 echo 'qforpi:x:900:' >root/etc/group
