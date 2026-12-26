@@ -250,7 +250,10 @@ class Candidates(unittest.TestCase):
                     self.watch.look_after(self.state, self.svc.have)
                 self.assertEqual(self.watch.wanted(self.state), self.items[3 if works else 0])
                 self.assertEqual(len(batches), 2 if works else 3)
-                general.assert_not_called()
+                if mode == 'proxy' and works:
+                    general.assert_called_once_with('/batch1/1-6')
+                else:
+                    general.assert_not_called()
                 for conf in batches:
                     checks = [c for c in conf['inbounds'] if c['tag'].endswith('-remote')]
                     self.assertEqual(len(checks), len(conf['outbounds']) - 1)
@@ -258,6 +261,21 @@ class Candidates(unittest.TestCase):
                         self.assertEqual(c['settings'], dict(address=remote, port=53, network='tcp'))
                         rule = next(r for r in conf['routing']['rules'] if c['tag'] in r['inboundTag'])
                         self.assertEqual(rule['outboundTag'] + '-remote', c['tag'])
+
+    @patch('qforpi.core.probe_width', return_value=3)
+    def test_private_dns_is_not_a_public_ipv6_probe(self, width):
+        from qforpi import core, fetch
+
+        start = lambda build, assets: Mock(dir='/test', config=build('/test'))
+        for remote, chosen in [('fd00::53', 2), ('2606:4700:4700::1111', 1)]:
+            self.state.settings['remote'] = remote
+            self.watch.reset()
+            with patch.object(core, 'Core', start), patch.object(fetch, 'check', return_value=(9, 204, 'TLSv1.3')), \
+                    patch.object(fetch, 'tcp_dns', side_effect=lambda path: path != '/test/0-remote'), \
+                    patch.object(fetch, 'has_ipv6', side_effect=lambda path: path == '/test/2-6') as general:
+                self.watch.look_after(self.state, self.svc.have)
+                self.assertEqual(self.watch.wanted(self.state), self.items[chosen])
+                self.assertEqual(general.call_count, 2 if chosen == 2 else 0)
 
     def test_unreachable_ipv6_resolver_breaks_the_recovery_streak(self):
         from qforpi import core, failover, fetch

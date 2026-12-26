@@ -217,13 +217,13 @@ def tunnel(tag, listen, at=None, **settings):
     return inbound
 
 
-def proxy_aaaa(s, six, node6):
+def proxy_aaaa(s, six, node6, lan6=True):
     """Direct names have their own policy. Only managed networks get proxied AAAA."""
-    return (six == 'proxy' and proxy_dns(s) != 'off' and
+    return (lan6 and six == 'proxy' and proxy_dns(s) != 'off' and
             (s['proxyAAAA'] == 'dual' or s['proxyAAAA'] == 'auto' and bool(node6)))
 
 
-def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=False):
+def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=False, lan6=True):
     """Build the configuration.
 
     lan is the IPv4 address that answers DNS, sockets the folder for listeners that
@@ -285,7 +285,7 @@ def build(node, s, lan, sockets, names=(), router='', six='', pins=None, node6=F
     send('proxy', inboundTag=['everything', 'everything6'])
 
     both = 'UseIP' if six == 'proxy' else 'UseIPv4'
-    through_node = 'UseIP' if proxy_aaaa(s, six, node6) else 'UseIPv4'
+    through_node = 'UseIP' if proxy_aaaa(s, six, node6, lan6) else 'UseIPv4'
     home = {'address': router or 'localhost', 'tag': 'local-dns', 'skipFallback': True, 'finalQuery': True,
             'domains': ['domain:lan', 'domain:local', 'domain:home.arpa', 'regexp:^[^.]+$'], 'queryStrategy': both}
     resolvers = [home]

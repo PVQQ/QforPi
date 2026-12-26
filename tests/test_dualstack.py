@@ -75,8 +75,8 @@ class DualStack(unittest.TestCase):
             svc.names, svc.write_rules, svc.set_status = Mock(), Mock(), Mock()
             policies = []
 
-            def start(state, node, net, settings, mode, names, node6):
-                svc.dual = config.proxy_aaaa(settings, mode, node6)
+            def start(state, node, net, settings, mode, names, node6, *, lan6):
+                svc.dual = config.proxy_aaaa(settings, mode, node6, lan6)
                 policies.append(svc.dual)
                 svc.core = Mock(dir='/test')
 
@@ -86,6 +86,29 @@ class DualStack(unittest.TestCase):
                 svc.launch(state, {}, net, 'new')
             self.assertEqual(policies, [False, True] if passes else [False])
             self.assertIs(svc.node6, passes)
+
+    def test_dual_still_needs_lan_ipv6(self):
+        from qforpi import config, service, store, system
+
+        svc, state = service.Service(Mock(), 8866), store.State()
+        state.settings['proxyAAAA'] = 'dual'
+        net = system.Net('eth0', '192.168.1.5', 24, '192.168.1.1', 'x', 'fe80::1', ['2001:db8::5'], False)
+        svc.settings, svc.mode6, svc.live = state.settings, 'proxy', {'id': 'node'}
+        svc.last6 = svc.asked6 = 1000
+        svc.node6, svc.dual, svc.looking6 = False, True, True
+
+        def start(state, node, net, settings, mode, names, node6, *, lan6):
+            svc.dual = config.proxy_aaaa(settings, mode, node6, lan6)
+
+        with patch.object(svc, 'start_core', side_effect=start) as change, patch.object(svc, 'set_status'):
+            svc.refresh_ipv6(state, net, 1010)
+            change.assert_not_called()
+            svc.refresh_ipv6(state, net, 1061)
+            self.assertFalse(svc.dual)
+            net.routed6 = True
+            svc.refresh_ipv6(state, net, 1062)
+            self.assertTrue(svc.dual)
+            self.assertEqual(change.call_count, 2)
 
     def test_direct_only_rules_follow_forced_devices(self):
         from qforpi import service, store, system

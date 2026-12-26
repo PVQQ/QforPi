@@ -92,8 +92,8 @@ class Failover:
         order += state.all()
         order = [n for n in order if not (n['id'] in seen or seen.add(n['id']))]
         width = core.probe_width()
-        # When an IPv6 resolver is required, every passing node already reaches IPv6.
-        prefer6 = svc.mode6 == 'proxy' and state.settings['proxyAAAA'] != 'ipv4' and not config.remote6(state.settings)
+        # A private IPv6 resolver may be reachable without public IPv6.
+        prefer6 = svc.mode6 == 'proxy' and state.settings['proxyAAAA'] != 'ipv4'
         for i in range(0, len(order), width):
             if not same():
                 return

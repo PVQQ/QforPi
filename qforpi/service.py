@@ -451,7 +451,7 @@ class Service:
         # While switching nodes existing clients could still reach this listener.
         ready = bool(self.addressing(state, net))
         initial = ready and self.held is not None
-        start = lambda: self.start_core(state, node, net, s, six, names, initial)
+        start = lambda: self.start_core(state, node, net, s, six, names, initial, lan6=ready)
         start()
         self.dns = config.proxy_dns(s)
         # A node that drops UDP DNS would delay every lookup. Find out before taking over
@@ -468,8 +468,8 @@ class Service:
         self.node6 = (fetch.has_ipv6(self.core.dir + '/check6')
                       if six == 'proxy' and (self.dns != 'off' or always) else None)
         self.missed6 = False
-        if self.dual != config.proxy_aaaa(s, six, self.node6 and ready):
-            self.start_core(state, node, net, s, six, names, self.node6 and ready)
+        if self.dual != config.proxy_aaaa(s, six, self.node6, ready):
+            self.start_core(state, node, net, s, six, names, self.node6, lan6=ready)
         if not system.policy_routes(True, six):
             raise Failure('firewall', 'ip rule')
         self.rules, self.seen_state = None, state
@@ -488,11 +488,11 @@ class Service:
         self.hosts = names
         return names
 
-    def start_core(self, state, node, net, s, six, names, node6):
+    def start_core(self, state, node, net, s, six, names, node6, *, lan6):
         old, self.core = self.core, None
         if old:
             old.stop()
-        c = core.Core(lambda sockets: config.build(node, s, net.addr, sockets, names, net.router, six, state.pins, node6),
+        c = core.Core(lambda sockets: config.build(node, s, net.addr, sockets, names, net.router, six, state.pins, node6, lan6),
                       rules_dir(state), self.wake.set, self.closing)
         self.core = c
         ports = [(config.RESOLVER, 'tcp'), (config.RESOLVER, 'udp')] + ([(config.RESOLVER, 'udp6')] if six else [])
@@ -504,7 +504,7 @@ class Service:
         if config.remote6(s):
             listeners.append('check-remote')
         c.wait(listeners, ports)
-        self.dual = config.proxy_aaaa(s, six, node6)
+        self.dual = config.proxy_aaaa(s, six, node6, lan6)
 
     def look_for_ipv6(self, c, turn, node):
         """Do not block the firewall loop, or apply an old probe to a new node."""
@@ -535,10 +535,9 @@ class Service:
             threading.Thread(target=self.look_for_ipv6, args=(self.core, self.core.turn, self.live), daemon=True).start()
         # Keep a short interruption (e.g. prefix renewal) from cutting sessions.
         ready = bool(self.addressing(state, net)) or self.dual and now - self.last6 < 60
-        available = self.node6 and ready
-        if self.dual != config.proxy_aaaa(self.settings, self.mode6, available):
+        if self.dual != config.proxy_aaaa(self.settings, self.mode6, self.node6, ready):
             self.set_status('starting')
-            self.start_core(state, self.live, net, self.settings, self.mode6, self.hosts, available)
+            self.start_core(state, self.live, net, self.settings, self.mode6, self.hosts, self.node6, lan6=ready)
 
     def write_rules(self, net, servers, always, never):
         needs_node = self.dns != 'off' or bool(always)

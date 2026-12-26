@@ -76,6 +76,8 @@ An A record supplies an IPv4 address and an AAAA record supplies an IPv6 address
 
 QforPi sends DNS queries over TCP to several IPv6 destinations through the node. One valid response is enough to pass the check. Individual sites can still be unreachable. Conversely, if the node blocks these probes, automatic mode can return only IPv4 addresses even when some IPv6 sites work.
 
+If the LAN loses its IPv6 default route or usable address, QforPi allows about a minute for prefix renewal. A longer outage suspends proxied AAAA lookups in both Automatic and IPv4 and IPv6 modes until LAN IPv6 returns.
+
 **IPv4 and IPv6** changes DNS lookups only. It cannot give the node IPv6 connectivity or lift forwarding restrictions after a failed probe. A confirmed change in the automatic DNS policy can reload Xray and briefly interrupt existing proxy connections. Devices may keep using cached answers for a while.
 
 ### Pi-hole or AdGuard Home on the Pi
