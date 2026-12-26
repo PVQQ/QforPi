@@ -462,9 +462,15 @@ function devices() {
 }
 function health(h) {
   const mb = n => Math.round(n / 1048576) + ' MB', names = list => list.map(k => t('t_' + k)).join(t('comma'));
+  const board = h.hardware || {}, yesNo = value => t(value == null ? 'unknown' : value ? 'yes' : 'no');
+  text('board', board.model || t('unknown'));
+  text('architecture', (board.machine || t('unknown')) + ' · ' + (board.pageSize ? board.pageSize / 1024 + ' KiB' : t('unknown')));
+  text('instructions', 'AES ' + yesNo(board.aes) + ' · PMULL ' + yesNo(board.pmull));
   text('cpu', h.cpu === null ? '…' : h.cpu + '%');
   text('memory', mb(h.memory[0]) + ' / ' + mb(h.memory[1]) + (h.xray ? '\nXray ' + mb(h.xray) + ' · QforPi ' + mb(h.self) : ''));
-  text('heat', h.temperature + ' °C'); show('heatRow', h.temperature !== null);
+  text('heat', h.temperature === null ? t('unknown') : h.temperature + ' °C');
+  text('undervoltage', yesNo(h.undervoltage));
+  text('throttling', yesNo(h.throttled == null ? null : h.trouble.includes('slow')));
   text('diskFree', h.disk === null ? '—' : (h.disk / 1073741824).toFixed(1) + ' GB');
   const words = [h.trouble.length ? t('troubleNow') + names(h.trouble) : '', h.before.length ? t('troubleBefore') + names(h.before) : ''].filter(Boolean);
   text('trouble', words.length ? words.join('\n') + '\n' + t('troubleHint') : ''); show('trouble', words.length > 0);
