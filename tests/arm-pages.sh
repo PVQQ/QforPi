@@ -8,6 +8,8 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends qemu-system-arm busybox-static cpio python3 util-linux >/dev/null
 
 cd "$(mktemp -d)"
+chmod 755 .
+install -d -o _apt packages
 mkdir -p root/{bin,dev,etc,proc,sys,tmp,run/qforpi}
 cp -L /usr/bin/{python3,setpriv} /bin/busybox /t/xray root/bin
 cp -r /src/{VERSION,qforpi} /t/rules root/
@@ -36,8 +38,8 @@ chmod +x root/init
 kernel() {
     local package
     package=$(apt-cache depends "linux-image-$1" | awk '/Depends: linux-image-[0-9]/ {print $2}')
-    apt-get download "$package"
-    dpkg-deb -x "$package"_*.deb "$1"
+    (cd packages && apt-get download "$package")
+    dpkg-deb -x packages/"$package"_*.deb "$1"
 }
 
 boot() {

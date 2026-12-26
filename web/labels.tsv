@@ -351,7 +351,7 @@ board	Model	型号	型號
 architecture	Architecture · page size	架构 · 系统页大小	架構 · 系統分頁大小
 instructions	CPU instructions	CPU 指令支持	CPU 指令支援
 undervoltage	Low voltage alarm	欠压告警	欠壓警示
-throttling	CPU throttling now	当前降频	目前降頻
+throttling	CPU capped or throttled now	当前限频或降频	目前限頻或降頻
 yes	Yes	是	是
 no	No	否	否
 unknown	Unknown	未知	未知
@@ -363,7 +363,7 @@ troubleNow	Now: 	现在：	目前：
 troubleBefore	Since the start: 	开机后出现过：	開機後出現過：
 troubleHint	This makes the Pi slower. Use a better power supply or cable, or give it more air.	这些会让树莓派变慢。换个好一点的电源和线，或者改善散热。	這會讓樹莓派變慢。換個好一點的電源和線，或改善散熱。
 t_power	not enough power	供电不足	供電不足
-t_slow	slowed down	降频	降頻
+t_slow	CPU capped or throttled	限频或降频	限頻或降頻
 t_hot	too hot	温度过高	溫度過高
 versions	Versions	版本	版本
 errors	Errors	错误记录	錯誤記錄

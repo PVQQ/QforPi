@@ -17,7 +17,7 @@
 
 | 四核设备的系统总内存 | 自动切换时每批最多检查 | Xray 内存设置 |
 | --- | ---: | --- |
-| 1200 MiB 及以下 | 4 个节点 | 每个 Xray 进程按总内存的三分之一设置 `GOMEMLIMIT`，向下取整到 MiB |
+| 1200 MiB 及以下 | 4 个节点 | 每个 `xray run` 进程按总内存的三分之一设置 `GOMEMLIMIT`，向下取整到 MiB |
 | 超过 1200 MiB | 8 个节点 | 沿用 Xray 默认设置 |
 
 每批还受 CPU 限制，每个可用核最多同时检查两个节点。备用节点的顺序不变。很多节点都连不上时，小内存设备找完一轮可能更久。正常转发流量不受这个并发数限制。
@@ -28,7 +28,7 @@
 
 打开「系统 → 树莓派」。页大小由正在运行的内核决定，Pi 5 上看到 16 KiB 属于正常情况。AES 和 PMULL 表示系统提供的 CPU 指令，具体是否使用取决于协议和加密方式。QforPi 不会替你更改节点。
 
-欠压和降频分开显示。当前告警消失后，仍可能看到之前的记录。没有固件读数时，程序会尝试从内核读取最近一次欠压告警。Zero 系列没有欠压检测电路，不能据此判断电源正常。读不到的项目显示「未知」。遇到速度下降可以对照[排查步骤](troubleshooting.md#速度慢)。
+欠压与 CPU 限频或降频分开显示。当前告警消失后，仍可能看到之前的记录。没有固件读数时，程序会尝试从内核读取最近一次欠压告警。Zero 系列没有欠压检测电路，不能据此判断电源正常。读不到的项目显示「未知」。遇到速度下降可以对照[排查步骤](troubleshooting.md#速度慢)。
 
 ## 怎么测速度
 
@@ -40,14 +40,16 @@
 sudo python3 tests/network.py /path/to/xray /path/to/rules throughput
 ```
 
-客户端、网关、节点和网站都在同一台机器里。测试通过 VLESS + REALITY + Vision 单连接下载 20 MiB，重复三次，核对文件大小和出口地址，输出速度中位数和传输结束时两个进程的常驻内存。结果不包含物理网卡或外网线路的影响。
+客户端、网关、节点和网站都在同一台机器里。测试通过 VLESS + REALITY + Vision 代理，用单条 HTTP 连接下载 20 MiB，重复三次，核对文件大小和出口地址，输出速度中位数和传输结束时两个进程的常驻内存。结果不包含物理网卡或外网线路的影响，也不能代表 HTTPS 的转发速度。
 
-[每次 CI 的运行摘要](https://github.com/PVQQ/QforPi/actions/workflows/ci.yml)会列出原生 ARM64、x86-64 的本机传输结果，以及下列虚拟机的启动测试数据。当前没有这三款树莓派的真机测速记录。
+[每次 CI 的运行摘要](https://github.com/PVQQ/QforPi/actions/workflows/ci.yml)会列出原生 ARM64、x86-64 的本机传输结果和虚拟机的启动测试数据。当前没有这三款树莓派的真机测速记录。
 
-| 四核 ARM64 虚拟机 | 内核页大小 | 验证项目 |
-| --- | --- | --- |
-| 2 GiB | 4 KiB | 加载分流规则，启动 8 个探测入口 |
-| 2 GiB | 16 KiB | 加载相同规则，启动 8 个探测入口 |
-| 512 MiB | 4 KiB | 加载相同规则，启用内存软目标，启动 4 个探测入口 |
+下面是[一次 ARM64 虚拟机实测](https://github.com/PVQQ/QforPi/actions/runs/51890863086/job/160431728167)。三组都通过了分流规则加载检查。表中的常驻内存只统计随后启动的 Xray 探测进程，在所有探测入口就绪时采样。网关实际转发时还会有其他开销。
+
+| 四核 ARM64 虚拟机 | 内核页大小 | 探测入口 | 内存软目标 | 探测进程常驻内存 |
+| --- | --- | ---: | ---: | ---: |
+| 2 GiB | 4 KiB | 8 | 默认 | 32.4 MiB |
+| 2 GiB | 16 KiB | 8 | 默认 | 30.4 MiB |
+| 512 MiB | 4 KiB | 4 | 154 MiB | 29.7 MiB |
 
 参考树莓派官方的 [Pi 5 系统要求](https://www.raspberrypi.com/products/raspberry-pi-5/)、[系统镜像列表](https://www.raspberrypi.com/software/operating-systems/)和[供电告警说明](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply-warnings)。

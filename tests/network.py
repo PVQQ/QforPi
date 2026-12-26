@@ -3,7 +3,6 @@
 usage: sudo python3 tests/network.py XRAY RULES [name of a test ...]
 RULES holds geoip.dat and geosite.dat."""
 import contextlib
-import contextlib
 import ctypes
 import http.client
 import json
@@ -307,7 +306,7 @@ def test_throughput(w):
     board = h['hardware']
     expect('page size matches the kernel', board['pageSize'], os.sysconf('SC_PAGE_SIZE'))
     expect('gateway and proxy both running', min(h['self'], h['xray']) > 0, True)
-    print('Benchmark %s, %d KiB pages, VLESS REALITY Vision, median of 3 x 20 MiB on one host: '
+    print('Benchmark %s, %d KiB pages, VLESS REALITY Vision, HTTP single stream, median of 3 x 20 MiB on one host: '
           '%.1f Mbit/s, RSS Xray %.1f MiB, QforPi %.1f MiB' %
           (board['machine'], board['pageSize'] // 1024, rates[1], h['xray'] / 2**20, h['self'] / 2**20))
 
