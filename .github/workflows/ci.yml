@@ -6,6 +6,10 @@ on:
   push:
     branches: [main]
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
@@ -27,10 +31,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -W error -m compileall -q qforpi tests
       - run: python -m unittest discover -s tests
-      - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh systemd/cleanup.sh
+      - run: node --check web/app.js && bash -n install.sh && shellcheck -S warning install.sh systemd/cleanup.sh tests/arm-pages.sh
 
   network:
-    name: Network tests (${{ matrix.system }}, ${{ matrix.runner || 'ubuntu-latest' }})
+    name: ${{ matrix.task || 'Network tests' }} (${{ matrix.system }}, ${{ matrix.runner || 'ubuntu-latest' }})
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 40
     strategy:
@@ -42,6 +46,9 @@ jobs:
           - system: debian:13
             runner: ubuntu-24.04-arm
             tests: ''
+          - system: debian:13
+            runner: ubuntu-24.04-arm
+            task: ARM64 page sizes
           # The nftables, iproute2 and Python of the oldest systems
           - system: debian:12
             tests: split robust strict stop crowd surroundings panel devices dhcp ipv6
@@ -53,6 +60,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Load kernel modules
+        if: ${{ !matrix.task }}
+        run: |
+          sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables || {
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables
+          }
       - name: Download Xray and the rules
         run: |
           case "$(uname -m)" in
@@ -61,11 +76,6 @@ jobs:
             *) exit 1 ;;
           esac
           if [ "$RUNNER_ARCH" = ARM64 ]; then test "$asset" = arm64-v8a; fi
-          sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables || {
-            sudo apt-get update -qq
-            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
-            sudo modprobe -a nft_tproxy br_netfilter ip_tables ip6_tables
-          }
           mkdir -p /tmp/t/rules && cd /tmp/t
           tag=$(sed -n 's/^XRAY_TESTED=//p' "$GITHUB_WORKSPACE/install.sh")
           file=Xray-linux-$asset.zip
@@ -75,10 +85,16 @@ jobs:
           echo "$digest  $file" | sha256sum -c
           unzip -q "$file" xray
           rules=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
-          curl -fsSL -o rules/geoip.dat $rules/geoip-lite.dat
-          curl -fsSL -o rules/geosite.dat $rules/geosite.dat
+          curl --retry 3 -fsSL -o rules/geoip.dat $rules/geoip-lite.dat
+          curl --retry 3 -fsSL -o rules/geosite.dat $rules/geosite.dat
           chmod -R a+rX /tmp/t
+      - name: Boot ARM64 Linux with 4 and 16 KiB pages
+        if: matrix.task
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v /tmp/t:/t:ro -w /src debian:13 bash tests/arm-pages.sh | tee /tmp/guest.log
+          grep '^| ' /tmp/guest.log >> "$GITHUB_STEP_SUMMARY"
       - name: Run the gateway between clients, a router, a node and a small internet
+        if: ${{ !matrix.task }}
         env:
           SYSTEM: ${{ matrix.system }}
           TESTS: ${{ matrix.tests }}
@@ -92,4 +108,5 @@ jobs:
             useradd --system qforpi
             python3 --version; nft --version; ip -V
             python3 -B -m unittest discover -s tests
-            python3 -B tests/network.py /t/xray /t/rules $TESTS'
+            python3 -B tests/network.py /t/xray /t/rules $TESTS' | tee /tmp/network.log
+          grep '^Benchmark ' /tmp/network.log >> "$GITHUB_STEP_SUMMARY" || true

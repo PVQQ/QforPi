@@ -1,5 +1,8 @@
 """How the Pi itself is doing: load, memory, temperature and power."""
+import functools
 import glob
+import os
+import re
 import shutil
 import threading
 import time
@@ -10,6 +13,32 @@ from . import DATA, system
 # another one 16 places higher for any time since the start.
 FLAGS = {'power': 1 << 0, 'slow': 1 << 1 | 1 << 2, 'hot': 1 << 3}
 seen = 0        # The second kind is not reliable, as some drivers reset it.
+seen_lock = threading.Lock()
+
+
+@functools.lru_cache(maxsize=1)
+def hardware():
+    """Read once. Page size and CPU instructions depend on the running system."""
+    model = ''
+    for path in ('/proc/device-tree/model', '/sys/firmware/devicetree/base/model'):
+        model = system.read(path).partition('\0')[0].partition('\n')[0].strip()
+        if model:
+            break
+    features = None
+    for line in system.read('/proc/cpuinfo').splitlines():
+        key, _, value = line.partition(':')
+        if key.strip() == 'Model' and not model:
+            model = value.strip()
+        if key.strip() == 'Features' and value.strip():
+            # Only count features available on every core.
+            words = set(value.lower().split())
+            features = words if features is None else features & words
+    try:
+        page = os.sysconf('SC_PAGE_SIZE')
+    except (OSError, ValueError):
+        page = 0
+    return {'model': model or None, 'machine': os.uname().machine or None, 'pageSize': page if page > 0 else None,
+            'aes': None if features is None else 'aes' in features, 'pmull': None if features is None else 'pmull' in features}
 
 
 def memory():
@@ -37,26 +66,42 @@ def temperature():
 
 
 def throttled():
-    """The flags of the firmware, or nothing where there is no such thing. Ubuntu comes
-    without vcgencmd, but its kernel has an alarm for the supply."""
+    """The firmware flags, if available."""
     if shutil.which('vcgencmd'):
-        ok, out = system.run('vcgencmd', 'get_throttled')
-        try:
-            return int(out.partition('=')[2], 16) if ok else None
-        except ValueError:
-            return None
+        ok, out = system.run('vcgencmd', 'get_throttled', timeout=2)
+        if ok and re.fullmatch(r'throttled=0x[0-9a-fA-F]{1,8}', out.strip()):
+            return int(out.partition('=')[2], 16)
+    return None
+
+
+def undervoltage():
+    """The kernel's low voltage alarm for the most recent polling interval."""
     for path in glob.glob('/sys/class/hwmon/hwmon*'):
         if system.read(path + '/name') == 'rpi_volt':
-            return FLAGS['power'] if system.read(path + '/in0_lcrit_alarm') == '1' else 0
+            alarm = system.read(path + '/in0_lcrit_alarm')
+            if alarm in ('0', '1'):
+                return alarm == '1'
     return None
+
+
+def sample():
+    """Keep the raw reading, current warnings and history from one observation."""
+    global seen
+    raw = throttled()
+    low = undervoltage() if raw is None else bool(raw & FLAGS['power'])
+    # Zero boards lack a low voltage detector. A clear bit tells us nothing.
+    if low is False and (hardware()['model'] or '').startswith('Raspberry Pi Zero'):
+        low = None
+    flags = raw if raw is not None else (FLAGS['power'] if low else 0)
+    with seen_lock:
+        seen |= flags | (flags >> 16)
+        before = [k for k, bits in FLAGS.items() if seen & bits]
+    return raw, low, [k for k, bits in FLAGS.items() if flags & bits], before
 
 
 def trouble():
     """What is wrong now, and what was at some time since the start."""
-    global seen
-    flags = throttled() or 0
-    seen |= flags << 16 | flags
-    return [k for k, bits in FLAGS.items() if flags & bits], [k for k, bits in FLAGS.items() if seen >> 16 & bits]
+    return sample()[2:]
 
 
 class Load:
@@ -85,11 +130,13 @@ class Load:
 
 def look(load, xray=None):
     total, free = memory()
-    now, before = trouble()
+    raw, low, now, before = sample()
+    uptime = system.read('/proc/uptime').partition(' ')[0]
     try:
         disk = shutil.disk_usage(DATA).free
     except OSError:
         disk = None
-    return {'cpu': load.percent(), 'memory': [total - free, total], 'xray': resident(xray) if xray else 0, 'self': resident(),
+    return {'hardware': hardware(), 'throttled': raw, 'undervoltage': low,
+            'cpu': load.percent(), 'memory': [total - free, total], 'xray': resident(xray) if xray else 0, 'self': resident(),
             'temperature': temperature(), 'disk': disk, 'trouble': now, 'before': [k for k in before if k not in now],
-            'uptime': int(float(system.read('/proc/uptime').split()[0] or 0))}
+            'uptime': int(float(uptime)) if uptime else None}

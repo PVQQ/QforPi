@@ -18,6 +18,7 @@ CAPS = '-all,+net_admin,+net_bind_service'
 # carry the address and port that the client has asked.
 GUARD = ['setpriv', '--reuid', USER, '--regid', USER, '--clear-groups', '--inh-caps', CAPS, '--ambient-caps', CAPS,
          '--bounding-set', CAPS]
+SMALL_MEMORY = 1200 << 20  # Includes 1 GiB boards.
 
 
 def owner():
@@ -31,7 +32,12 @@ def thrift():
     """With little memory, have Xray collect its garbage earlier once it has taken a third
     of it. The limit is a soft one."""
     total = memory()[0]
-    return {'GOMEMLIMIT': '%dMiB' % (total // 3 >> 20)} if 0 < total <= 1200 << 20 else {}
+    return {'GOMEMLIMIT': '%dMiB' % (total // 3 >> 20)} if 0 < total <= SMALL_MEMORY else {}
+
+
+def environment(assets):
+    # Config checks load the same rule files while the gateway may still be running.
+    return {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets, **thrift()}
 
 
 def listening(uid, port, name):
@@ -56,9 +62,8 @@ class Core:
         self.turn, self.spare = 1, []
         try:
             self.config = build(self.dir)
-            env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets, **thrift()}
             self.process = subprocess.Popen([*GUARD, XRAY, 'run', '-config', 'stdin:'], stdin=subprocess.PIPE,
-                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd='/')
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment(assets), cwd='/')
             self.reader = threading.Thread(target=self.drain, daemon=True)
             self.reader.start()
             self.process.stdin.write(json.dumps(self.config).encode())
@@ -152,10 +157,9 @@ def refuses(n):
 
 def test(conf, assets='', xray=XRAY):
     """Whether Xray accepts a config. Return its complaint, or nothing."""
-    env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'XRAY_LOCATION_ASSET': assets}
     try:
         p = subprocess.run([*GUARD, xray, 'run', '-test', '-config', 'stdin:'], input=json.dumps(conf), text=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60, cwd='/')
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment(assets), timeout=60, cwd='/')
     except (OSError, subprocess.TimeoutExpired):
         return 'xray'
     return '' if p.returncode == 0 else (p.stdout.strip().splitlines() or ['xray'])[-1][-300:]
@@ -163,6 +167,16 @@ def test(conf, assets='', xray=XRAY):
 
 # One more core takes the memory of the first, so never run two of them.
 probing = threading.Lock()
+
+
+def probe_width():
+    """Each node adds a listener, an outbound and a thread. Allow two per available
+    CPU as the threads also wait on the network. Halve the usual cap on small boards."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    return min(2 * max(1, cpus), 4 if 0 < memory()[0] <= SMALL_MEMORY else 8)
 
 
 def probe(items, pins, dns, limit=6):

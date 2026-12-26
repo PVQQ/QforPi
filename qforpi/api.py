@@ -416,15 +416,19 @@ class Api:
         """For bug reports, so without addresses, names or keys."""
         svc, state = self.svc, self.store.look()
         s, net = state.settings, svc.net
-        o = os.uname()
+        h = self.do_health(request)
+        board, flags = h['hardware'], h['throttled']
+        known = lambda v: 'unknown' if v is None else v
         try:
             tables = ','.join(sorted(system.tables()))
         except OSError as e:
             tables = journal.describe(e)
         system_name = dict(line.split('=', 1) for line in system.read('/etc/os-release').splitlines() if '=' in line)
         lines = ['QforPi %s / Xray-core %s' % (VERSION, core.version()), time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                 'model=%s' % (system.read('/proc/device-tree/model').strip('\0') or 'unknown'),
-                 'system=%s kernel=%s machine=%s' % (system_name.get('PRETTY_NAME', '').strip('"'), o.release, o.machine),
+                 'model=%s' % known(board['model']),
+                 'system=%s kernel=%s machine=%s page_size=%s' % (system_name.get('PRETTY_NAME', '').strip('"'), os.uname().release,
+                                                                  known(board['machine']), known(board['pageSize'])),
+                 'aes=%s pmull=%s' % (known(board['aes']), known(board['pmull'])),
                  'state=%s mode=%s udp=%s quic=%s' % (svc.status, s['mode'], s['udp'], config.allows_quic(s)),
                  'protocol=%s transport=%s security=%s' % ((svc.live or {}).get('type', 'none'), (svc.live or {}).get('net', '-'), (svc.live or {}).get('security', '-')),
                  'proxy_dns=%s own_dns=%s resniff=%s' % (svc.dns or 'none', svc.own_dns, s['resniff']),
@@ -437,9 +441,10 @@ class Api:
                  'cn_bypass=%s' % bool(svc.rules and any(svc.cn)), 'tables=%s' % tables,
                  'failover=%s standby_in_use=%s failures=%d' % (s['failover'], bool(svc.failover.standby), svc.failover.failures),
                  'fetch=%s nodes_every=%d geo_every=%d hour=%d' % (s['fetch'], s['nodesEvery'], s['geoEvery'], s['hour'])]
-        h, flags = self.do_health(request), health.throttled()
-        lines.append('cpu=%s temperature=%s throttled=%s uptime=%d threads=%d programs=%d' % (
-            h['cpu'], h['temperature'], 'unknown' if flags is None else hex(flags), h['uptime'], threading.active_count(), system.started))
+        lines.append('cpu=%s temperature=%s throttled=%s uptime=%s threads=%d programs=%d' % (
+            known(h['cpu']), known(h['temperature']), 'unknown' if flags is None else hex(flags), known(h['uptime']), threading.active_count(), system.started))
+        lines.append('undervoltage=%s warnings_now=%s warnings_before=%s' % (
+            known(h['undervoltage']), ','.join(h['trouble']) or '-', ','.join(h['before']) or '-'))
         lines.append('memory_free=%dM of %dM xray=%dM qforpi=%dM disk_free=%dM' % tuple(
             (n or 0) >> 20 for n in (h['memory'][1] - h['memory'][0], h['memory'][1], h['xray'], h['self'], h['disk'])))
         lines.append('udp_drops=%s' % ','.join('%s:%s' % (port, drops) for port, drops in udp_drops()))

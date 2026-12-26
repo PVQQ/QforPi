@@ -3,6 +3,7 @@
 usage: sudo python3 tests/network.py XRAY RULES [name of a test ...]
 RULES holds geoip.dat and geosite.dat."""
 import contextlib
+import contextlib
 import ctypes
 import http.client
 import json
@@ -275,6 +276,40 @@ def test_protocols(w):
         expect('traffic ' + n['name'], got, r"^%s %s %s %s" % (re.escape(lab.NODE), re.escape(lab.SITE), re.escape(lab.SITE), udp))
         want = 'tcp-after-probe' if n['type'] == 'HTTP' else 'udp'
         expect('dns ' + n['name'], s['dns'], '^%s$' % want)
+
+
+def test_throughput(w):
+    """Local, single-stream VLESS/REALITY + Vision. No public speed test server."""
+    size = 20 * 1024 * 1024
+
+    def download():
+        start = time.monotonic()
+        with contextlib.closing(http.client.HTTPConnection(lab.SITE, 80, timeout=30)) as client:
+            client.request('GET', '/big')
+            with client.getresponse() as response:
+                assert response.status == 200
+                count = 0
+                while True:
+                    block = response.read(65536)
+                    if not block:
+                        break
+                    count += len(block)
+        assert count == size, count
+        return size * 8 / (time.monotonic() - start) / 1e6
+
+    w.use('vless reality vision')
+    rates = sorted(in_space('client', download) for _ in range(3))
+    # Reject a fast direct connection or a failed transfer as a measurement.
+    with open(w.folder + '/log') as f:
+        peers = [line.split()[1] for line in f if line.startswith('tcp ') and line.split()[2:] == [lab.SITE, '80']]
+    assert peers == [lab.NODE] * 3, peers
+    h = w.panel.ok('health')
+    board = h['hardware']
+    expect('page size matches the kernel', board['pageSize'], os.sysconf('SC_PAGE_SIZE'))
+    expect('gateway and proxy both running', min(h['self'], h['xray']) > 0, True)
+    print('Benchmark %s, %d KiB pages, VLESS REALITY Vision, median of 3 x 20 MiB on one host: '
+          '%.1f Mbit/s, RSS Xray %.1f MiB, QforPi %.1f MiB' %
+          (board['machine'], board['pageSize'] // 1024, rates[1], h['xray'] / 2**20, h['self'] / 2**20))
 
 
 def test_split(w):

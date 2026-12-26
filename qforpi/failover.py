@@ -72,10 +72,11 @@ class Failover:
         order += [chosen] if standby else []
         order += state.all()
         order = [n for n in order if not (n['id'] in seen or seen.add(n['id']))]
-        for i in range(0, len(order), 8):
+        width = core.probe_width()
+        for i in range(0, len(order), width):
             if not same():
                 return
-            batch = order[i:i + 8]
+            batch = order[i:i + width]
             for n, ms in zip(batch, self.probe(batch, state)):
                 if not ms:
                     continue

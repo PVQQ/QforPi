@@ -347,6 +347,14 @@ ipv6Around	The IPv6 of some devices seems to go around this Pi, which means with
 ipv6Rival	The main router announces its IPv6 with high preference as well, so devices may pick either. Set it to medium if you can.	主路由的 IPv6 通告优先级也是「高」，设备可能选它，不选树莓派。能改的话调成「中」。	主路由的 IPv6 通告優先順序也是「高」，裝置可能選它而不選樹莓派。可以的話請調成「中」。
 ipv6Off	The Pi does not manage IPv6 at the moment, so there is nothing to check.	现在没有接管 IPv6，不用检查。	目前沒有接管 IPv6，不用檢查。
 pi	Raspberry Pi	树莓派	樹莓派
+board	Model	型号	型號
+architecture	Architecture · page size	架构 · 系统页大小	架構 · 系統分頁大小
+instructions	CPU instructions	CPU 指令支持	CPU 指令支援
+undervoltage	Low voltage alarm	欠压告警	欠壓警示
+throttling	CPU throttling now	当前降频	目前降頻
+yes	Yes	是	是
+no	No	否	否
+unknown	Unknown	未知	未知
 cpu	Processor	CPU 占用	CPU 使用率
 memory	Memory in use	已用内存	已用記憶體
 temperature	Temperature	温度	溫度
