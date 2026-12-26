@@ -20,6 +20,7 @@ MAINLAND, MAINLAND6 = '180.101.50.188', '2400:da00::6666'       # in China
 GOOGLE, POISON = '142.250.72.4', '31.13.94.37'
 DNS_CN, DNS_FAR = '223.5.5.5', '1.1.1.1'
 DNS_CN6, DNS_FAR6 = '2400:3200::1', '2606:4700:4700::1111'
+DNS_ALT6 = '2001:4860:4860::8888'
 LAN6 = '2001:470:1f05:1::'
 PI, CLIENT, OTHER = '192.168.1.5', '192.168.1.20', '192.168.1.30'
 SPACES = ('inet', 'router', 'pi', 'client', 'other')
@@ -42,7 +43,7 @@ def spawn(space, *args, **kw):
     return subprocess.Popen(['ip', 'netns', 'exec', 'q-' + space, *args], **kw)
 
 
-def build(folder, ipv6=True):
+def build(folder, ipv6=True, advertise_dns=False):
     destroy()
     for s in SPACES:
         sh('ip netns add q-' + s)
@@ -80,7 +81,7 @@ R''' % CLIENT)
         ns(s, 'ip addr add %s/24 dev eth0' % addr)
         ns(s, 'ip route add default via ' + gateway)
     if ipv6:
-        for a in (NODE6, SITE6, MAINLAND6, DNS_CN6, DNS_FAR6):
+        for a in (NODE6, SITE6, MAINLAND6, DNS_CN6, DNS_FAR6, DNS_ALT6):
             ns('inet', 'ip -6 addr add %s/128 dev lo nodad' % a)
         ns('inet', 'ip -6 addr add 2001:db8:ffff::1/64 dev eth0 nodad')
         ns('inet', 'ip -6 route add %s/64 via 2001:db8:ffff::2' % LAN6)
@@ -89,7 +90,8 @@ R''' % CLIENT)
         ns('router', 'ip -6 route add default via 2001:db8:ffff::1')
         ns('router', 'sysctl -qw net.ipv6.conf.all.forwarding=1')
         with open(folder + '/radvd.conf', 'w') as f:
-            f.write('interface br0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix %s/64 {}; };\n' % LAN6)
+            dns = 'RDNSS %s { AdvRDNSSLifetime 30; };' % DNS_CN6 if advertise_dns else ''
+            f.write('interface br0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix %s/64 {}; %s };\n' % (LAN6, dns))
         os.chmod(folder + '/radvd.conf', 0o644)
 
 
@@ -230,9 +232,9 @@ def internet(folder, udp_dns=True):
         for port in (443, 5000):
             udp(a, port, lambda data, peer: peer.encode())
     tcp(GOOGLE, 443, google)
-    for a in [DNS_CN, DNS_FAR] + ([DNS_CN6, DNS_FAR6] if six else []):
+    for a in [DNS_CN, DNS_FAR] + ([DNS_CN6, DNS_FAR6, DNS_ALT6] if six else []):
         tcp(a, 53, dns_tcp)
-        far = a in (DNS_FAR, DNS_FAR6)
+        far = a in (DNS_FAR, DNS_FAR6, DNS_ALT6)
         udp(a, 53, (lambda data, peer, a=a: answer(data, a in (DNS_CN, DNS_CN6))) if udp_dns or not far else (lambda data, peer: b''))
     signal.pause()
 

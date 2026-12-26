@@ -170,7 +170,7 @@ probing = threading.Lock()
 
 
 def probe_width():
-    """Each node adds a listener, an outbound and a thread. Allow two per available
+    """Each node adds listeners, an outbound and a thread. Allow two per available
     CPU as the threads also wait on the network. Halve the usual cap on small boards."""
     try:
         cpus = len(os.sched_getaffinity(0))
@@ -179,14 +179,15 @@ def probe_width():
     return min(2 * max(1, cpus), 4 if 0 < memory()[0] <= SMALL_MEMORY else 8)
 
 
-def probe(items, pins, dns, limit=6):
+def probe(items, pins, dns, limit=6, ipv6=None, remote=''):
     """Open a page through each node at the same time. Return the milliseconds that
-    took, or 0 for a node that failed."""
+    took, or 0 if the page or a required remote resolver was unreachable. If given
+    a set, add the IDs that also pass the general IPv6 test."""
     if not probing.acquire(timeout=20):
         raise Failure('busy')
     try:
         try:
-            return run_probe(items, pins, dns, limit)
+            return run_probe(items, pins, dns, limit, ipv6, remote)
         except Failure:
             # One node that Xray refuses must not hide the others.
             if len(items) == 1:
@@ -194,7 +195,7 @@ def probe(items, pins, dns, limit=6):
         out = []
         for n in items:
             try:
-                out += run_probe([n], pins, dns, limit)
+                out += run_probe([n], pins, dns, limit, ipv6, remote)
             except Failure:
                 out.append(0)
         return out
@@ -202,21 +203,33 @@ def probe(items, pins, dns, limit=6):
         probing.release()
 
 
-def run_probe(items, pins, dns, limit):
-    core = Core(lambda sockets: config.build_probe(items, sockets, pins, dns), '')
+def run_probe(items, pins, dns, limit, ipv6=None, remote=''):
+    # An answer from one of our usual targets also settles the general IPv6 test.
+    check6 = ipv6 is not None and remote not in config.V6_PROBES
+    core = Core(lambda sockets: config.build_probe(items, sockets, pins, dns, check6, remote), '')
     out = [0] * len(items)
+    six = [False] * len(items)
     try:
-        core.wait([str(i) for i in range(len(items))], limit=15)
+        core.wait([c['tag'] for c in core.config['inbounds']], limit=15)
 
         def one(i):
+            path = '%s/%d' % (core.dir, i)
             with contextlib.suppress(Failure):
-                out[i] = fetch.check('%s/%d' % (core.dir, i), limit)[0]
+                ms = fetch.check(path, limit)[0]
+                if remote and not fetch.tcp_dns(path + '-remote'):
+                    return
+                out[i] = ms
+                if ipv6 is not None:
+                    six[i] = not check6 or fetch.has_ipv6(path + '-6')
 
         threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(items))]
+        end = time.monotonic() + limit + (bool(remote) + check6) * fetch.V6_WAIT + 2
         for t in threads:
             t.start()
         for t in threads:
-            t.join(limit + 2)
+            t.join(max(0, end - time.monotonic()))
+        if ipv6 is not None:
+            ipv6.update(n['id'] for n, ok in zip(items, six) if ok)
         return list(out)
     finally:
         core.stop()

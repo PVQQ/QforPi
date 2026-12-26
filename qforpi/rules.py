@@ -24,6 +24,10 @@ def base(net, dns):
 
     The sets up and down count the bytes of each device, for the page. seen6 has those
     that send their IPv6 here."""
+    # Plain IPv4 forwarding cannot DNAT to an IPv6 resolver. This also applies
+    # when the stand-alone recovery command has to rebuild the base table.
+    if dns and ':' in dns:
+        dns = net.router
     six = '\n  meta nfproto ipv6 return' if not net.global6 else ''
     inbound = ''
     for version, name, family in (('ipv4', 'in4', 'ip'), ('ipv6', 'in6', 'ip6')):
@@ -142,6 +146,9 @@ def proxy(net, s, cn, servers, six, keep_dns=False, always=(), never=()):
               others + 'ip daddr @cn4 return', 'ip daddr . th dport @nodes4 return']
     if six != 'block':
         around += [others + 'ip6 daddr @cn6 return', 'ip6 daddr . th dport @nodes6 return']
+    if six == 'node' and config.proxy_dns(s) == 'off':
+        # Only the explicitly proxied devices depend on this node.
+        around.append(others + 'meta nfproto ipv6 return')
     free = ['ether saddr %s return' % macs(never)] if never else []
     quic = config.allows_quic(s)
     taken = '{ tcp, udp }' if s['udp'] else 'tcp'

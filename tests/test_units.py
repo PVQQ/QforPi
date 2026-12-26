@@ -186,7 +186,7 @@ class Config(unittest.TestCase):
         s, c = self.build(proxy='a.com 9.9.9.0/24', direct='geosite:apple')
         rules = [(r.get('inboundTag') or r.get('domain') or r.get('ip') or 'rest', r.get('network', ''), r.get('balancerTag') or r['outboundTag']) for r in c['routing']['rules']]
         self.assertEqual(rules, [
-            (['resolver', 'resolver6'], '', 'dns'), (['relay', 'check', 'check6'], '', 'proxy'), (['check-dns', 'foreign-dns'], '', 'proxy-dns'),
+            (['resolver', 'resolver6'], '', 'dns'), (['relay', 'check', 'check6', 'check6-1'], '', 'proxy'), (['check-dns', 'foreign-dns'], '', 'proxy-dns'),
             (['local-dns'], '', 'direct'), (['geoip:private'], '', 'direct'),
             (['everything', 'everything6'], 'udp', 'proxy-udp'), (['everything', 'everything6'], 'tcp,udp', 'proxy'),
             (['domain:a.com'], 'udp', 'proxy-udp'), (['domain:a.com'], 'tcp,udp', 'proxy'), (['9.9.9.0/24'], 'udp', 'proxy-udp'), (['9.9.9.0/24'], 'tcp,udp', 'proxy'),
@@ -921,10 +921,11 @@ class Page(unittest.TestCase):
             self.assertIn(part, text)
 
     def test_ipv6_check(self):
+        self.svc.status = 'running'
         self.replace(ra, 'check', lambda net, macs: {PHONE: False, TV: False, ROUTER: None})
         self.replace(system, 'learned', lambda name: {TV: 0})
         self.replace(system, 'eager_router', lambda net: True)
-        self.assertEqual(self.api.call({'action': 'ipv6Check'}), {'devices': {PHONE: 'around', TV: 'taken', ROUTER: 'unknown'}, 'rival': True})
+        self.assertEqual(self.api.call({'action': 'ipv6Check'}), {'devices': {PHONE: 'around', TV: 'around', ROUTER: 'unknown'}, 'rival': True})
         rows = {d['mac']: d['ipv6'] for d in self.api.call({'action': 'state'})['devices']}
         self.assertEqual(rows, {PHONE: 'told', TV: 'taken', ROUTER: 'told'})
         self.svc.six = ''

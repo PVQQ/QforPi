@@ -1,99 +1,103 @@
 # QforPi
 
-家里有闲着的树莓派，可以拿来当旁路由。把它接到主路由上，运行一条命令，再到网页里填好节点就能用。哪台手机或电脑想走代理，就把那台设备的网关和 DNS 改成树莓派的 IP，Wi-Fi 还连原来的。主路由不用动，其他设备也照常上网。
+简体中文 · [English](README.en.md)
 
-代理用的是官方的 [Xray-core](https://github.com/XTLS/Xray-core)，能连 VLESS（包括 REALITY）、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、SOCKS5 和 HTTP 节点。默认国内直连，国外走节点，也可以自己加规则，或者给某台设备单独指定。家里有 IPv6 的话会一起接管，不需要另外设置。
+把树莓派接到主路由上，就能给家里的手机和电脑当旁路由。装好 QforPi，在网页里选个节点，再把想用代理的设备的网关和 DNS 改成树莓派的 IP。Wi-Fi 还连原来的，其他设备也照常上网。
 
-管理页是这个样子，手机和电脑都能打开。图里的节点和设备都是示例。
+QforPi 用官方的 [Xray-core](https://github.com/XTLS/Xray-core) 转发流量，支持 VLESS（含 REALITY）、VMess、Trojan、Shadowsocks、Hysteria2、WireGuard、SOCKS5 和 HTTP。默认大陆域名和 IP 直连，其余走节点。也可以自己写规则，或给某台设备单独指定。
+
+**默认自动双栈，仍需要 IPv4 网关。** 家里有 IPv6 时，树莓派会尝试接管这些设备的 IPv6。节点也能访问 IPv6 时，走代理的域名可以同时查到 IPv4 和 IPv6 地址。只有 IPv4 的网络照常用。详见[分流、DNS 和 IPv6](docs/routing.md#ipv6)。
+
+管理页在手机和电脑上都能打开，按浏览器语言显示简体中文、繁体中文或英文。图里的节点和设备都是示例。
 
 <p>
-  <img src="docs/images/general.png" width="32%" alt="常规页：运行状态、流量分流和自动切换">
-  <img src="docs/images/nodes.png" width="32%" alt="节点页：订阅里的节点和测试结果">
-  <img src="docs/images/devices.png" width="32%" alt="设备页：每台设备的网速、流量和规则">
+  <img src="docs/images/general.png" width="32%" alt="常规页的运行状态、流量分流和自动切换">
+  <img src="docs/images/nodes.png" width="32%" alt="节点页的订阅和测试结果">
+  <img src="docs/images/devices.png" width="32%" alt="设备页的网速、流量和规则">
 </p>
 
 ## 准备
 
-家用旁路由推荐 **树莓派 4B 或 5**，用网线接主路由，装 64 位 Raspberry Pi OS Lite。Pi 5 要用 Bookworm（12）或更新的版本。
+- **树莓派 4B 或 5** 适合日常使用。建议用网线接主路由，装 64 位 Raspberry Pi OS Lite。Pi 5 要用 Bookworm（12）或更新的版本。
+- **Zero 2 W** 也能用。小内存设备会自动减少同时探测的节点数，并给 Xray 设置内存软目标。板载 Wi-Fi 要收发同一份数据，速度容易受影响，有条件可以接 USB 网卡。
+- 树莓派 3 和 64 位 x86 小主机也可以装。系统从 Raspberry Pi OS 11、Debian 11 或 Ubuntu 22.04 起，还要看机型支持哪个版本。详见[机型、系统和性能测试](docs/hardware.md)。
 
-**Zero 2 W** 也能用，程序会给 Xray 设置内存软目标，自动切换节点时也会减少同时探测的节点数。用板载 Wi-Fi 时，同一份数据要收发两次，速度容易受影响。也可以接 USB 网卡。
-
-树莓派 3 和 64 位 x86 小主机也可以装。软件的最低要求是 Raspberry Pi OS 11、Debian 11 或 Ubuntu 22.04，还要看机型支持哪个版本。详见[机型、系统和性能测试](docs/hardware.md)。
+准备一个可用的节点或订阅。树莓派和要用它的设备应在同一个局域网里，树莓派自己的 IPv4 网关指向主路由。
 
 ## 安装
 
-SSH 登录树莓派，运行：
+SSH 登录树莓派，运行下面的命令。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/PVQQ/QforPi/main/install.sh | sudo bash
 ```
 
-装完会显示管理页的地址和一个随机密码，先记下来。这时代理还没打开，不会影响现在的网络。
+首次安装完成后，记下显示的管理页地址和随机密码。这时代理还没打开。
 
-如果树莓派连不上 GitHub，可以借电脑上的代理用一下。在电脑的代理软件里打开「允许局域网连接」，再把下面的地址换成电脑的 IP 和端口：
+如果树莓派连不上 GitHub，可以临时借用电脑上的代理。先在电脑的代理软件里打开「允许局域网连接」，再把下面的地址换成电脑的 IP 和端口。
 
 ```sh
 export https_proxy=http://192.168.1.10:7890
 curl -fsSL https://raw.githubusercontent.com/PVQQ/QforPi/main/install.sh | sudo bash -s -- --proxy "$https_proxy"
 ```
 
-也可以自己下载仓库，在目录里运行 `sudo bash install.sh`。Xray 和分流规则还是要从 GitHub 下载，连不上的话同样加 `--proxy`。
+也可以下载仓库，在仓库目录里运行 `sudo bash install.sh`。首次安装仍要从 GitHub 下载 Xray 和规则，必要时同样加 `--proxy`。
 
-加 `--check` 会先看看系统能不能装，什么都不改；加 `--help` 能看到其他选项。
+只检查安装条件可运行 `sudo bash install.sh --check`。用管道安装时，把命令末尾的 `sudo bash` 换成 `sudo bash -s -- --check`。用 `--help` 查看其他选项。
 
 ## 使用
 
 假设主路由是 `192.168.1.1`，树莓派是 `192.168.1.5`。
 
-先去主路由的 DHCP 设置里，把 `192.168.1.5` 固定给树莓派。不然哪天它换了 IP，改过网关的设备就都上不了网了。
+1. 在主路由的 DHCP 设置里，把 `192.168.1.5` 保留给树莓派。树莓派改了 IP，已经填好网关的设备就找不到它了。
+2. 打开 `http://192.168.1.5:8866`，用安装时的密码登录。在「节点」页[添加订阅或导入节点](docs/nodes.md)，选一个点「使用」。回到「常规」页打开「启用 QforPi」，等状态变成「运行中」。
+3. 先试一台手机或电脑。打开当前网络的 IP 设置，把 IPv4 改成手动，照下表填。你家的网段如果不同，以「设备」页给出的地址为准。
 
-然后用浏览器打开 `http://192.168.1.5:8866`，用刚才的密码登录。在「节点」页添加订阅，或者直接粘贴节点链接，挑一个点「使用」，再回到「常规」页打开「启用 QforPi」。等状态变成「运行中」，树莓派这边就好了。
+| 设备上的设置 | 示例 |
+| --- | --- |
+| IP 地址 | `192.168.1.20`，选一个未被占用、在 DHCP 分配范围外的地址 |
+| 子网掩码或前缀长度 | `255.255.255.0` 或 `24` |
+| 网关（苹果设备上叫「路由器」） | `192.168.1.5` |
+| DNS | 只填 `192.168.1.5` |
 
-最后改手机或电脑。打开当前 Wi-Fi 的设置，把 IP 从自动改成手动，照这样填：
+打开几个网站，在「设备」页就能看到这台设备的网速和流量。想确认 IPv6 路径，可以点「检查 IPv6 与 DNS」。详见[各系统设置](docs/clients.md)和[让全家设备自动使用树莓派](docs/clients.md#不想一台一台改)。
 
-| | |
-|---|---|
-| IP 地址 | `192.168.1.x`，挑一个没人用的 |
-| 子网掩码 | `255.255.255.0`（要填前缀长度的话是 `24`） |
-| 网关，苹果设备上叫「路由器」 | `192.168.1.5` |
-| DNS | `192.168.1.5` |
+## 暂停和恢复
 
-不同系统在哪里改，[这里](docs/clients.md)有详细步骤。你家的网段如果不一样，管理页的「设备」页会显示该填什么。哪些设备在用、现在多快、今天用了多少流量，也在这一页看。
+在管理页关掉「启用 QforPi」，设备仍通过树莓派上网，改走直连。代理启动失败时，默认也会暂时直连。节点连不上时，可以[自动换节点](docs/nodes.md#节点断了自动换)。如果不希望代理出错时直连，先了解[断网选项和限制](docs/routing.md#不想直连的话)。
 
-不想一台台改，可以[让全家都走树莓派](docs/clients.md#不想一台一台改)。
-
-以后哪台设备不想用了，把它的 IP 设置改回自动就行。也可以在管理页关掉「启用 QforPi」，设备还是经过树莓派上网，只是全部直连。
-
-代理万一跑不起来，QforPi 会先改成直连，免得全家断网。你要是宁可断网也不想直连，可以在「常规」页改掉，见[这里](docs/routing.md#不想直连的话)。
-
-**树莓派关机或者断线的时候，改过网关的设备会跟着断网**，同样改回自动就能恢复。
+**树莓派关机或断线会中断这些设备的 IPv4 连接。** 手动设置过的设备，把 IP 和 DNS 都改回自动即可恢复。全家都用树莓派时，要先[恢复主路由的 DHCP 设置](docs/clients.md#恢复主路由分配)。
 
 ## 升级和卸载
 
-管理页的「系统」里可以检查更新，QforPi 和 Xray 分开升级。重新运行一遍安装命令也能升级，配置都会留着。如果升级前代理正在运行，安装脚本会等管理页和代理都恢复后才删除旧版本。新版本启动失败或代理迟迟没恢复，就会自动换回旧版本。
+在「系统」页检查更新，QforPi 和 Xray 可以分别升级。重新运行安装命令也能升级，设置会保留。如果升级前代理正在运行，安装脚本会等管理页和代理都恢复，再删除旧版本。新版本启动失败或代理迟迟没恢复，脚本会尝试换回旧版本。
 
-```sh
-sudo qforpi passwd                               # 忘了密码，重新设一个
-sudo qforpi direct                               # 管理页打不开时，关掉代理，让设备直连
-sudo bash /opt/qforpi/install.sh --port 9000     # 换管理页的端口
-sudo bash /opt/qforpi/install.sh --uninstall     # 卸载，保留配置
-sudo bash /opt/qforpi/install.sh --uninstall --purge     # 卸载，配置也删掉
-```
+从旧版升级会保留原来的「局域网 IPv6」设置。v0.5.0 新增的[代理域名解析](docs/routing.md#代理域名解析)默认选「自动」。想继续让代理域名只返回 IPv4 地址，选「仅 IPv4」。
 
-卸载前先把设备的 IP 设置改回自动。
+在「系统 → 备份」里可以下载或恢复设置。备份包含订阅地址和节点密钥，没有加密，也不含管理密码。请妥善保管。恢复后检查代理和 DHCP 状态。
 
-在「系统」里可以下载备份。树莓派的存储卡坏了，换一张卡重新装好，再从备份恢复就行。备份里有订阅地址和节点密钥，不要发给别人。
+卸载前，先让设备重新使用主路由的网关和 DNS。下面的命令按需单独运行。
+
+| 用途 | 在树莓派上运行 |
+| --- | --- |
+| 查看运行状态和管理页地址 | `sudo qforpi status` |
+| 重设管理密码 | `sudo qforpi passwd` |
+| 管理页打不开时关掉代理、恢复直连 | `sudo qforpi direct` |
+| 换管理页端口 | `sudo bash /opt/qforpi/install.sh --port 9000` |
+| 卸载，保留配置 | `sudo bash /opt/qforpi/install.sh --uninstall` |
+| 卸载并删除配置 | `sudo bash /opt/qforpi/install.sh --uninstall --purge` |
 
 ## 安全
 
-管理页只在局域网里能打开，走的是 HTTP，密码是明文传的。放在自己家里用没问题，不要把它的端口映射到公网，也不要在公共网络里开。
+管理页用 HTTP，密码和设置在传输时没有加密。只在可信的局域网里使用，不要把管理端口映射到公网。
 
 ## 其他文档
 
 - [手机和电脑怎么设置](docs/clients.md)
 - [节点和订阅](docs/nodes.md)
 - [分流、DNS 和 IPv6](docs/routing.md)
+- [选哪台树莓派和怎么测速](docs/hardware.md)
 - [遇到问题](docs/troubleshooting.md)
 - [代码和测试](docs/development.md)
 
-管理页和一部分分流逻辑来自 [Q Lite](https://github.com/PVQQ/QLite)。许可证是 [GPL-3.0](LICENSE)，用到的其他项目写在 [NOTICE](NOTICE) 里。
+管理页和一部分分流逻辑来自 [Q Lite](https://github.com/PVQQ/QLite)。许可证是 [GPL-3.0](LICENSE)，用到的其他项目见 [NOTICE](NOTICE)。

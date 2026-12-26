@@ -106,12 +106,12 @@ def expect(name, got, want):
 
 
 class World:
-    def __init__(self, xray, rules, udp_dns=True, ipv6=SIX):
+    def __init__(self, xray, rules, udp_dns=True, ipv6=SIX, advertise_dns=False):
         self.expected = set()       # errors that a test brings about
         self.folder = f = tempfile.mkdtemp(prefix='qforpi-test-')
         os.chmod(f, 0o755)
         self.xray, self.ipv6 = xray, ipv6
-        lab.build(f, ipv6)
+        lab.build(f, ipv6, advertise_dns)
         lab.certificates(f)
         os.makedirs(f + '/www')
         self.internet = lab.spawn('inet', sys.executable, HERE + '/lab.py', 'internet', f, *([] if udp_dns else ['no-udp-dns']),
@@ -277,7 +277,7 @@ def test_protocols(w):
         expect('dns ' + n['name'], s['dns'], '^%s$' % want)
 
 
-def test_throughput(w):
+def transfer(w):
     """Local, single-stream VLESS/REALITY + Vision. No public speed test server."""
     size = 20 * 1024 * 1024
 
@@ -298,19 +298,29 @@ def test_throughput(w):
                 assert not response.read(1), 'unexpected data after 20 MiB'
         return size * 8 / elapsed / 1e6
 
-    w.use('vless reality vision')
+    def sources():
+        with open(w.folder + '/log') as f:
+            return [line.split()[1] for line in f if line.startswith('tcp ') and line.split()[2:] == [lab.SITE, '80']]
+
+    start = len(sources())
     rates = sorted(in_space('client', download) for _ in range(3))
     # Reject a fast direct connection or a failed transfer as a measurement.
-    with open(w.folder + '/log') as f:
-        peers = [line.split()[1] for line in f if line.startswith('tcp ') and line.split()[2:] == [lab.SITE, '80']]
+    peers = sources()[start:]
     assert peers == [lab.NODE] * 3, peers
     h = w.panel.ok('health')
+    assert min(h['self'], h['xray']) > 0, 'gateway or Xray not running'
+    return rates[1], h
+
+
+def test_throughput(w):
+    w.use('vless reality vision')
+    rate, h = transfer(w)
     board = h['hardware']
     expect('page size matches the kernel', board['pageSize'], os.sysconf('SC_PAGE_SIZE'))
     expect('gateway and proxy both running', min(h['self'], h['xray']) > 0, True)
     print('Benchmark %s, %d KiB pages, VLESS REALITY Vision, HTTP single stream, median of 3 x 20 MiB on one host: '
           '%.1f Mbit/s, RSS Xray %.1f MiB, QforPi %.1f MiB' %
-          (board['machine'], board['pageSize'] // 1024, rates[1], h['xray'] / 2**20, h['self'] / 2**20))
+          (board['machine'], board['pageSize'] // 1024, rate, h['xray'] / 2**20, h['self'] / 2**20))
 
 
 def test_split(w):
@@ -1237,6 +1247,59 @@ def test_backup(w):
     expect('works again', c("web('%s')" % lab.MAINLAND), '^' + lab.NODE)
 
 
+def test_dualstack(w):
+    p, c = w.panel, w.client
+    s = w.use('vless reality vision')
+    expect('defaults to automatic dual stack', (s['options']['proxyAAAA'], s['node6'], s['dual']), ('auto', True, True))
+    for _ in range(3):
+        r = p.ok('ipv6Check', diagnose=True)
+        if r['rdnss'] is not None:
+            break
+    expect('the router is advertising another resolver', r['rdnss'], 1)
+    pid = lab.ns('pi', 'pgrep -u qforpi xray')
+    lab.ns('pi', 'ip route del default')
+    s = p.wait('waiting', limit=20)
+    expect('route loss clears live status', (s['net'], s['ipv6'], s['node6'], s['dual']), (None, '', None, None))
+    lab.ns('pi', 'ip route add default via 192.168.1.1')
+    p.wait()
+    expect('a short outage keeps the gateway process', lab.ns('pi', 'pgrep -u qforpi xray'), '^' + pid.strip() + '$')
+    query = "lookup('www.example.com', 28), lookup('www.baidu.com', 28)"
+    both = '^%s %s$' % (lab.SITE6, lab.MAINLAND6)
+    expect('AAAA for proxied and direct names', c(query), both)
+    expect('a name with only an AAAA record', c("lookup('only6.example.com', 28)"), '^%s$' % lab.SITE6)
+    p.apply(proxyAAAA='ipv4')
+    expect('A only for proxied names', c(query), '^none 0 %s$' % lab.MAINLAND6)
+    for tcp in (True, False):
+        s = p.apply(proxyAAAA='auto', local=lab.DNS_CN6, remote=lab.DNS_FAR6, dnsTCP=tcp)
+        expect('IPv6 resolvers with ' + ('TCP' if tcp else 'UDP'), c(query), both)
+        expect('remote DNS transport', s['dns'], '^tcp$' if tcp else '^udp$')
+        expect('IPv4 result via IPv6 DNS', c("lookup('www.example.com')"), '^%s$' % lab.SITE)
+    # A single resolver outage does not mean a node lacks IPv6.
+    lab.ns('inet', 'ip -6 addr del %s/128 dev lo' % lab.DNS_FAR6)
+    s = p.apply(local=lab.DNS_CN, remote=lab.DNS_FAR)
+    expect('second IPv6 probe suffices', (s['node6'], s['dual']), (True, True))
+    lab.ns('inet', 'ip -6 addr del %s/128 dev lo' % lab.DNS_ALT6)
+    s = p.apply(dnsTCP=True)
+    expect('no reachable target suppresses proxied AAAA', (s['node6'], s['dual']), (False, False))
+    expect('direct AAAA still available', c(query), '^none 0 %s$' % lab.MAINLAND6)
+    s = p.apply(proxyAAAA='dual')
+    expect('explicit dual stack keeps the warning', (s['node6'], s['dual'], s['ipv6']), (False, True, 'node'))
+    expect('explicit dual stack uses both DNS families', c(query), both)
+    p.apply(ipv6='block')
+    expect('block overrides dual stack', c(query), '^none 0 none 0$')
+    p.apply(ipv6='proxy', proxyAAAA='auto', mode='custom', fallback='direct', proxy='')
+    expect('direct-only LAN has a route', w.until_told(), True)
+    mac = next(d['mac'] for d in p.ok('state')['devices'] if d['ip'] == lab.CLIENT)
+    v6 = "web('%s')" % lab.SITE6
+    expect('direct-only without node IPv6', c(v6), '^2001:470:')
+    p.ok('device', mac=mac, mode='proxy')
+    expect('a forced proxy cannot use direct IPv6', c(v6), '^refused$')
+    p.ok('device', mac=mac, mode='')
+    expect('removing the force restores direct IPv6', c(v6), '^2001:470:')
+    s = p.ok('stop')
+    expect('no live IPv6 claim while stopped', (s['ipv6'], s['dual'], s['node6']), ('', None, None))
+
+
 def test_ipv6(w):
     p, c = w.panel, w.client
     s = w.use('vless reality vision', ipv6='proxy')
@@ -1257,7 +1320,7 @@ table bridge guard {
  chain f { type filter hook forward priority 0; ether saddr %s icmpv6 type nd-router-advert drop; }
 }
 R""" % own, False):
-        lab.ns('pi', 'nft flush set inet qforpi_base seen6')
+        # A recent IPv6 connection must not override this fresh check.
         lab.ns('client', 'ip -6 route del default via %s dev eth0' % re.search(r'via (\S+).*pref high', lab.ns('client', 'ip -6 route show default'))[1])
         expect('a device that was not reached is found', p.ok('ipv6Check')['devices'], {row['mac']: 'around'})
         lab.ns('router', 'nft delete table bridge guard')
@@ -1271,9 +1334,9 @@ R""" % own, False):
     expect('proxied IPv6', c("web('%s'), udp('%s')" % (lab.SITE6, lab.SITE6)), '^%s \\S+ %s$' % (lab.NODE6, lab.NODE6))
     expect('direct IPv6 to the mainland', c("web('%s')" % lab.MAINLAND6), '^2001:470:1f05:1:')
     expect('quic', c("udp('%s', 443), udp('%s', 443)" % (lab.SITE6, lab.MAINLAND6)), '^(refused|failed.*) 2001:470')
-    expect('AAAA only for direct names', c("lookup('www.example.com', 28), lookup('www.baidu.com', 28)"), '^none 0 %s$' % lab.MAINLAND6)
+    expect('AAAA for both paths', c("lookup('www.example.com', 28), lookup('www.baidu.com', 28)"), '^%s %s$' % (lab.SITE6, lab.MAINLAND6))
     own = re.search(r'inet6 (2001:470\S+)/64', lab.ns('pi', 'ip -6 addr show dev eth0'))[1]
-    expect('DNS over IPv6', c("lookup('www.example.com', server='%s'), lookup('www.google.com', server='2001:4860:4860::8888')" % own), '^%s %s$' % (lab.SITE, lab.GOOGLE))
+    expect('DNS over IPv6', c("lookup('www.example.com', server='%s'), lookup('www.google.com', server='2001:4860:4860::8844')" % own), '^%s %s$' % (lab.SITE, lab.GOOGLE))
     expect('no redirects', lab.ns('client', 'ip -6 route get ' + lab.MAINLAND6), 'via fe80')
     expect('others are left alone', c("web('%s')" % lab.SITE6, 'other'), '^2001:470:1f05:1:')
     # An upgrade must not send the IPv6 of the devices back to the router meanwhile.
@@ -1350,11 +1413,11 @@ def main():
     xray, rules, names = sys.argv[1], sys.argv[2], sys.argv[3:]
     tests = {k[5:]: v for k, v in globals().items() if k.startswith('test_')}
     for name in names or tests:
-        if name == 'ipv6' and not SIX:
+        if name in ('ipv6', 'dualstack') and not SIX:
             print('skip ipv6: this kernel has none')
             continue
         print('== ' + name, flush=True)
-        w = World(xray, rules, udp_dns=name != 'no_udp_dns', ipv6=SIX and name != 'crowd')
+        w = World(xray, rules, udp_dns=name != 'no_udp_dns', ipv6=SIX and name != 'crowd', advertise_dns=name == 'dualstack')
         try:
             tests[name](w)
         except (AssertionError, KeyError, TypeError, OSError) as e:
